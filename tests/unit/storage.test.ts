@@ -145,9 +145,13 @@ describe('설정 저장소(localStorage)', () => {
   it('기본값을 돌려주고 저장한 값을 읽는다', () => {
     const storage = new MemoryStorage() as unknown as Storage;
     expect(loadSettings(storage)).toEqual(DEFAULT_SETTINGS);
-    saveSettings({ fontSize: 'large', reducedMotion: true, lastProjectId: 'p1', highContrast: true }, storage);
+    saveSettings(
+      { ...DEFAULT_SETTINGS, fontSize: 'large', reducedMotion: true, lastProjectId: 'p1', highContrast: true },
+      storage,
+    );
     expect(storage.getItem(SETTINGS_KEY)).toContain('"fontSize":"large"');
     expect(loadSettings(storage)).toEqual({
+      ...DEFAULT_SETTINGS,
       fontSize: 'large',
       reducedMotion: true,
       lastProjectId: 'p1',
@@ -160,16 +164,25 @@ describe('설정 저장소(localStorage)', () => {
     storage.setItem(SETTINGS_KEY, '{broken');
     expect(loadSettings(storage)).toEqual(DEFAULT_SETTINGS);
 
-    expect(sanitizeSettings({ fontSize: 'giant', reducedMotion: 'yes', lastProjectId: 5 })).toEqual({
-      fontSize: 'normal',
-      reducedMotion: false,
-      lastProjectId: null,
-      highContrast: false,
-    });
+    expect(sanitizeSettings({ fontSize: 'giant', reducedMotion: 'yes', lastProjectId: 5 })).toEqual(DEFAULT_SETTINGS);
     expect(sanitizeSettings(null)).toEqual(DEFAULT_SETTINGS);
     expect(
       sanitizeSettings({ fontSize: 'xlarge', reducedMotion: true, lastProjectId: 'ok', highContrast: true }),
-    ).toEqual({ fontSize: 'xlarge', reducedMotion: true, lastProjectId: 'ok', highContrast: true });
+    ).toEqual({ ...DEFAULT_SETTINGS, fontSize: 'xlarge', reducedMotion: true, lastProjectId: 'ok', highContrast: true });
+    const custom = sanitizeSettings({
+      simpleMode: true,
+      descriptiveFileNames: false,
+      classTitle: '5학년 2반 만화 신문',
+      defaultTemplate: 'six-grid',
+      lessonRubric: ['첫째 기준', '둘째 기준'],
+    });
+    expect(custom.simpleMode).toBe(true);
+    expect(custom.descriptiveFileNames).toBe(false);
+    expect(custom.classTitle).toBe('5학년 2반 만화 신문');
+    expect(custom.defaultTemplate).toBe('six-grid');
+    expect(custom.lessonRubric).toEqual(['첫째 기준', '둘째 기준']);
+    expect(sanitizeSettings({ defaultTemplate: 'unknown' }).defaultTemplate).toBe('four-grid');
+    expect(sanitizeSettings({ classTitle: '' }).classTitle).toBe(DEFAULT_SETTINGS.classTitle);
   });
 
   it('저장소가 없어도 기본값으로 동작한다', () => {

@@ -765,3 +765,27 @@ export function cleanSingleLine(text: string, maxLen: number): string {
 export function previewBubbleLines(text: string, contentWidth: number, fontSize = BUBBLE_FONT_DEFAULT) {
   return wrapTextToWidth(text, contentWidth, fontSize, { maxChars: BUBBLE_MAX_CHARS });
 }
+
+/**
+ * 요소 목록에서 dragId를 targetId 위치(앞/뒤)로 옮기고 z를 0..n-1로 다시 매긴다.
+ * 목록은 z 내림차순(맨 앞이 위)으로 보여 주므로 targetId 앞에 놓는다.
+ */
+export function moveElementOrder(
+  elements: ComicElement[],
+  dragId: string,
+  targetId: string,
+): ComicElement[] {
+  if (dragId === targetId) return elements;
+  const drag = elements.find((el) => el.id === dragId);
+  const target = elements.find((el) => el.id === targetId);
+  if (!drag || !target) return elements;
+  const sorted = [...elements].sort((a, b) => a.z - b.z);
+  const without = sorted.filter((el) => el.id !== dragId);
+  const targetIndex = without.findIndex((el) => el.id === targetId);
+  if (targetIndex < 0) return elements;
+  // 화면 목록(z 내림차순)에서 drag를 target 바로 위에 놓으려면
+  // z 오름차순 배열에서는 target 바로 뒤에 넣는다.
+  const insertAt = targetIndex + 1;
+  const next = [...without.slice(0, insertAt), drag, ...without.slice(insertAt)];
+  return next.map((el, index) => (el.z === index ? el : { ...el, z: index }));
+}

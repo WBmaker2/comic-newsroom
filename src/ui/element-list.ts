@@ -10,6 +10,7 @@ import { icon, type IconName } from './icons';
 export interface ElementListCallbacks {
   onSelect(id: string, panelId: string, additive: boolean): void;
   onFocusInspector(): void;
+  onReorder?(dragId: string, targetId: string, panelId: string): void;
 }
 
 const TYPE_ICON: Record<ComicElement['type'], IconName> = {
@@ -62,7 +63,7 @@ export function renderElementList(
   }
 
   container.appendChild(
-    el('p', { class: 'helper-text element-multi-hint' }, 'Shift·Ctrl(⌘)을 누르고 누르면 같은 칸의 요소를 함께 고를 수 있어요.'),
+    el('p', { class: 'helper-text element-multi-hint' }, 'Shift·Ctrl(⌘)을 누르고 누르면 함께 고르고, 요소를 끌어 순서를 바꿀 수 있어요.'),
   );
 
   const groups = el('div', { class: 'element-groups' });
@@ -87,6 +88,11 @@ export function renderElementList(
     });
 
     const sorted = [...panel.elements].sort((a, b) => b.z - a.z);
+    if (cbs.onReorder) {
+      listbox.addEventListener('dragover', (event) => {
+        if (event.dataTransfer?.types.includes('text/plain')) event.preventDefault();
+      });
+    }
     for (const element of sorted) {
       const name = names.get(element.id) ?? '요소';
       const summary = elementSummary(element);
@@ -96,17 +102,43 @@ export function renderElementList(
         {
           type: 'button',
           role: 'option',
-          class: 'element-option',
+          class: `element-option${element.hidden === true ? ' is-hidden-element' : ''}${element.locked === true ? ' is-locked-element' : ''}`,
           'aria-selected': String(selected),
           'data-element-id': element.id,
           'data-testid': `element-option-${element.id}`,
-          title: 'Shift·Ctrl(⌘)+클릭으로 함께 선택',
+          title: 'Shift·Ctrl(⌘)+클릭으로 함께 선택 · 끌어서 순서 바꾸기',
+          draggable: cbs.onReorder ? 'true' : undefined,
           on: {
             click: (event) => {
               event.stopPropagation();
               const mouse = event as MouseEvent;
               cbs.onSelect(element.id, panel.id, mouse.shiftKey || mouse.metaKey || mouse.ctrlKey);
             },
+            ...(cbs.onReorder
+              ? {
+                  dragstart: (event) => {
+                    const drag = event as DragEvent;
+                    drag.dataTransfer?.setData('text/plain', element.id);
+                    if (drag.dataTransfer) drag.dataTransfer.effectAllowed = 'move';
+                  },
+                  dragover: (event) => {
+                    const drag = event as DragEvent;
+                    if (drag.dataTransfer?.types.includes('text/plain')) {
+                      drag.preventDefault();
+                      option.classList.add('is-drop-target');
+                    }
+                  },
+                  dragleave: () => option.classList.remove('is-drop-target'),
+                  drop: (event) => {
+                    const drag = event as DragEvent;
+                    drag.preventDefault();
+                    drag.stopPropagation();
+                    option.classList.remove('is-drop-target');
+                    const dragId = drag.dataTransfer?.getData('text/plain');
+                    if (dragId && dragId !== element.id) cbs.onReorder?.(dragId, element.id, panel.id);
+                  },
+                }
+              : {}),
           },
         },
         [
@@ -117,7 +149,11 @@ export function renderElementList(
             el('span', { class: 'element-option-name' }, name),
             el('span', { class: 'element-option-summary' }, summary),
           ]),
-          selected ? el('span', { class: 'element-option-check', 'aria-hidden': 'true' }, icon('check', 16)) : null,
+          el('span', { class: 'element-option-flags', 'aria-hidden': 'true' }, [
+            element.locked === true ? icon('lock', 14) : null,
+            element.hidden === true ? icon('eyeOff', 14) : null,
+            selected ? el('span', { class: 'element-option-check' }, icon('check', 16)) : null,
+          ]),
         ],
       );
       listbox.appendChild(option);

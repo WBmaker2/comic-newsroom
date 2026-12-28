@@ -31,6 +31,7 @@ import {
   containsPersonalPattern,
   formatLocalDateLabel,
   sanitizeMultiline,
+  newsItemTexts,
   validateNewsItem,
 } from './news';
 import { isTemplateId, slotsForTemplate } from './templates';
@@ -62,6 +63,9 @@ export const PROJECT_LIMITS = {
   paperName: { min: 1, max: 16 },
   authorAlias: { max: 12 },
   projectsMax: 10,
+  evidence: { max: 60 },
+  altText: { max: 500 },
+  rubricLine: { max: 80, maxLines: 6 },
 } as const;
 
 const ID_RE = /^[A-Za-z0-9._:-]+$/;
@@ -160,10 +164,14 @@ export function userProjectTexts(project: ComicProject): string[] {
     project.subtitle ?? '',
     project.masthead.paperName,
     project.masthead.authorAlias,
+    project.altText ?? '',
   ];
   for (const panel of project.panels) {
+    if (panel.evidence) texts.push(panel.evidence);
+    if (panel.storyboard) texts.push(...Object.values(panel.storyboard));
     for (const el of panel.elements) {
       if (el.type === 'bubble' || el.type === 'caption') texts.push(el.text);
+      if (el.evidence) texts.push(el.evidence);
     }
   }
   return texts;
@@ -237,7 +245,21 @@ function readEnum<T extends string>(raw: unknown, allowed: readonly T[], label: 
 
 function readOptionalTruthTag(raw: unknown, label: string): TruthTag | undefined {
   if (raw === undefined || raw === null) return undefined;
-  return readEnum<TruthTag>(raw, ['fact', 'imagination'], `${label}의 사실·상상 표시`);
+  return readEnum<TruthTag>(raw, ['fact', 'opinion', 'imagination'], `${label}의 사실·의견·상상 표시`);
+}
+
+function readOptionalEvidence(raw: unknown, label: string): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string') invalid(`${label}의 근거 메모는 문자열이어야 해요.`);
+  const cleaned = cleanText(raw, PROJECT_LIMITS.evidence.max + 1);
+  if (codePointLength(cleaned) > PROJECT_LIMITS.evidence.max) {
+    invalid(`${label}의 근거 메모는 ${PROJECT_LIMITS.evidence.max}자 이하여야 해요.`);
+  }
+  if (!cleaned) return undefined;
+  if (containsPersonalPattern(cleaned)) {
+    invalid(`${label}의 근거 메모에 연락처나 이메일처럼 개인정보로 보이는 내용이 있어요.`);
+  }
+  return cleaned;
 }
 
 function readStoryboard(raw: unknown, label: string): PanelStoryboard | undefined {
@@ -307,6 +329,12 @@ function readElement(raw: unknown, label: string): ComicElement {
   nums.z = raw.z;
 
   const truthTag = readOptionalTruthTag(raw.truthTag, label);
+  const evidence = readOptionalEvidence(raw.evidence, label);
+  for (const flag of ['locked', 'hidden'] as const) {
+    if (raw[flag] !== undefined && typeof raw[flag] !== 'boolean') {
+      invalid(`${label}의 ${flag === 'locked' ? '잠금' : '숨김'} 값이 올바르지 않아요.`);
+    }
+  }
   const base = {
     id,
     x: nums.x,
@@ -317,6 +345,9 @@ function readElement(raw: unknown, label: string): ComicElement {
     z: nums.z,
     ...(raw.flipX === true ? { flipX: true } : {}),
     ...(truthTag ? { truthTag } : {}),
+    ...(evidence ? { evidence } : {}),
+    ...(raw.locked === true ? { locked: true } : {}),
+    ...(raw.hidden === true ? { hidden: true } : {}),
   };
 
   if (type === 'figure') {
@@ -398,12 +429,14 @@ export function validatePanelData(
   });
   const normalized = sortElementsByZ(elements).map((el, index) => ({ ...el, z: index }));
   const truthTag = readOptionalTruthTag(rawPanel.truthTag, `${panelIndex + 1}번째 칸`);
+  const evidence = readOptionalEvidence(rawPanel.evidence, `${panelIndex + 1}번째 칸`);
   const storyboard = readStoryboard(rawPanel.storyboard, `${panelIndex + 1}번째 칸`);
   return {
     id: panelId,
     background,
     elements: normalized,
     ...(truthTag ? { truthTag } : {}),
+    ...(evidence ? { evidence } : {}),
     ...(storyboard ? { storyboard } : {}),
   };
 }
@@ -458,13 +491,7 @@ export function validateComicProject(raw: unknown): ComicProject {
   } catch (error) {
     invalid(error instanceof Error ? error.message : '소식 정보가 올바르지 않아요.');
   }
-  assertNoPersonalInfoFields([
-    newsItem.title,
-    ...newsItem.summary,
-    newsItem.sourceLabel,
-    newsItem.check.statement,
-    newsItem.check.explanation,
-  ]);
+  assertNoPersonalInfoFields(newsItemTexts(newsItem));
 
   if (!Array.isArray(raw.panels)) invalid('칸 목록이 없어요.');
   const slots = slotsForTemplate(templateId);
@@ -495,6 +522,19 @@ export function validateComicProject(raw: unknown): ComicProject {
 
   const masthead: Masthead = { paperName, dateLabel, authorAlias };
 
+  let altText: string | undefined;
+  if (raw.altText !== undefined && raw.altText !== null) {
+    if (typeof raw.altText !== 'string') invalid('만화 글 설명은 문자열이어야 해요.');
+    const cleanedAlt = sanitizeMultiline(raw.altText, PROJECT_LIMITS.altText.max + 1);
+    if (codePointLength(cleanedAlt) > PROJECT_LIMITS.altText.max) {
+      invalid(`만화 글 설명은 ${PROJECT_LIMITS.altText.max}자 이하여야 해요.`);
+    }
+    if (containsPersonalPattern(cleanedAlt)) {
+      invalid('만화 글 설명에 연락처나 이메일처럼 개인정보로 보이는 내용이 있어요.');
+    }
+    altText = cleanedAlt || undefined;
+  }
+
   return {
     id,
     title,
@@ -504,6 +544,7 @@ export function validateComicProject(raw: unknown): ComicProject {
     templateId,
     panels,
     masthead,
+    ...(altText ? { altText } : {}),
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
     version: 1,

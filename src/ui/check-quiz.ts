@@ -1,18 +1,21 @@
 import type { AppContext, MountedView } from '../app/context';
-import type { CheckAnswer, NewsItem } from '../domain/types';
+import type { CheckAnswer, NewsCheck, NewsItem } from '../domain/types';
 import { findNewsItem } from '../app/data';
-import { CHECK_ANSWER_LABELS } from '../domain/labels';
-import { categoryBadge, exampleBadge, sourceLine, summaryList } from './news-card';
+import { CHECK_ANSWER_HINTS, CHECK_ANSWER_LABELS } from '../domain/labels';
+import { categoryBadge, exampleBadge, gradeBadge, sourceLine, summaryList } from './news-card';
 import { createFlowHeader, createNotFound } from './flow-chrome';
 import { clearNode, el } from './dom';
 import { icon } from './icons';
 
-function choiceButton(
-  value: CheckAnswer,
-  label: string,
-  hint: string,
-  iconName: 'checkCircle' | 'bubble',
-): HTMLButtonElement {
+const CHOICE_ICONS: Record<CheckAnswer, 'checkCircle' | 'bubble' | 'help'> = {
+  fact: 'checkCircle',
+  opinion: 'bubble',
+  inference: 'help',
+};
+
+const CHOICES: CheckAnswer[] = ['fact', 'opinion', 'inference'];
+
+function choiceButton(value: CheckAnswer): HTMLButtonElement {
   return el(
     'button',
     {
@@ -22,10 +25,10 @@ function choiceButton(
       dataset: { answer: value, testid: `choice-${value}` },
     },
     [
-      el('span', { class: 'choice-icon', 'aria-hidden': 'true' }, icon(iconName, 26)),
+      el('span', { class: 'choice-icon', 'aria-hidden': 'true' }, icon(CHOICE_ICONS[value], 26)),
       el('span', { class: 'choice-text' }, [
-        el('strong', {}, label),
-        el('small', {}, hint),
+        el('strong', {}, CHECK_ANSWER_LABELS[value]),
+        el('small', {}, CHECK_ANSWER_HINTS[value]),
       ]),
     ],
   ) as HTMLButtonElement;
@@ -38,13 +41,34 @@ function buildQuizView(item: NewsItem): {
 } {
   const encodedId = encodeURIComponent(item.id);
   const header = createFlowHeader(2);
+  const checks: NewsCheck[] = [item.check, ...(item.extraChecks ?? [])];
+
+  const glossaryBlock =
+    item.glossary && item.glossary.length
+      ? el('section', { class: 'glossary-box', 'aria-label': '낱말 풀이' }, [
+          el('h3', {}, [icon('book', 16), '낱말 풀이']),
+          el(
+            'dl',
+            { class: 'glossary-list' },
+            item.glossary.flatMap((entry) => [
+              el('dt', {}, entry.term),
+              el('dd', {}, entry.meaning),
+            ]),
+          ),
+        ])
+      : null;
 
   const sourcePanel = el('aside', { class: 'source-panel', 'aria-label': '읽는 소식' }, [
     el('p', { class: 'eyebrow' }, '읽는 소식'),
-    el('div', { class: 'source-badges' }, [categoryBadge(item.category), exampleBadge(item.isExample)]),
+    el('div', { class: 'source-badges' }, [
+      categoryBadge(item.category),
+      gradeBadge(item.gradeBand),
+      exampleBadge(item.isExample),
+    ]),
     el('h2', { class: 'source-title' }, item.title),
     summaryList(item),
     sourceLine(item),
+    glossaryBlock,
     el('a', { class: 'text-link source-back', href: '#/home' }, [icon('arrowLeft', 16), '다른 소식 보기']),
   ]);
 
@@ -55,18 +79,30 @@ function buildQuizView(item: NewsItem): {
     hidden: true,
   });
 
-  const factBtn = choiceButton('fact', '사실', '확인할 수 있는 일·수치·날짜', 'checkCircle');
-  const opinionBtn = choiceButton('opinion', '의견', '가치 판단·느낌·전망', 'bubble');
-  const options = el('div', { class: 'choice-grid', role: 'group', 'aria-label': '사실 또는 의견 고르기' }, [factBtn, opinionBtn]);
+  const buttons = new Map<CheckAnswer, HTMLButtonElement>();
+  for (const value of CHOICES) buttons.set(value, choiceButton(value));
+  const options = el(
+    'div',
+    { class: 'choice-grid choice-grid--three', role: 'group', 'aria-label': '사실, 의견, 추측 고르기' },
+    CHOICES.map((value) => buttons.get(value) as HTMLButtonElement),
+  );
+
+  const eyebrow = el('p', { class: 'eyebrow' }, `확인 퀴즈 · 1/${checks.length}문항`);
+  const statementText = el('p', {}, checks[0].statement);
+  const statementBox = el('blockquote', { class: 'quiz-statement', 'data-testid': 'quiz-statement' }, [
+    el('span', { class: 'quote-mark', 'aria-hidden': 'true' }, '“'),
+    statementText,
+  ]);
 
   const quizCard = el('section', { class: 'quiz-card', 'aria-labelledby': 'quiz-heading' }, [
-    el('p', { class: 'eyebrow' }, '확인 퀴즈 · 1문항'),
-    el('h1', { class: 'quiz-title', id: 'quiz-heading' }, '사실일까, 의견일까?'),
-    el('p', { class: 'quiz-lead' }, '누구나 확인할 수 있는 내용은 사실, 사람마다 다르게 느끼거나 평가하는 내용은 의견이에요. 점수는 매기지 않으니 편하게 골라 보세요.'),
-    el('blockquote', { class: 'quiz-statement', 'data-testid': 'quiz-statement' }, [
-      el('span', { class: 'quote-mark', 'aria-hidden': 'true' }, '“'),
-      el('p', {}, item.check.statement),
-    ]),
+    eyebrow,
+    el('h1', { class: 'quiz-title', id: 'quiz-heading' }, '사실일까, 의견일까, 추측일까?'),
+    el(
+      'p',
+      { class: 'quiz-lead' },
+      '누구나 확인할 수 있는 내용은 사실, 사람마다 다르게 느끼거나 평가하는 내용은 의견이에요. 근거는 있지만 아직 확인되지 않은 짐작은 추측이에요. 점수는 매기지 않으니 편하게 골라 보세요.',
+    ),
+    statementBox,
     options,
     feedback,
     el('div', { class: 'quiz-skip' }, [
@@ -88,28 +124,37 @@ function buildQuizView(item: NewsItem): {
   ]);
 
   const afterMount = (root: HTMLElement) => {
-    const buttons: Array<[CheckAnswer, HTMLButtonElement]> = [
-      ['fact', factBtn],
-      ['opinion', opinionBtn],
-    ];
+    let checkIndex = 0;
     let answered: CheckAnswer | null = null;
 
     const reset = () => {
       answered = null;
-      for (const [, btn] of buttons) {
+      for (const btn of buttons.values()) {
         btn.disabled = false;
         btn.classList.remove('is-selected');
         btn.setAttribute('aria-pressed', 'false');
       }
       feedback.hidden = true;
       while (feedback.firstChild) feedback.removeChild(feedback.firstChild);
-      factBtn.focus();
+      buttons.get('fact')?.focus();
     };
+
+    const showCheck = () => {
+      const check = checks[checkIndex];
+      eyebrow.textContent = `확인 퀴즈 · ${checkIndex + 1}/${checks.length}문항`;
+      statementText.textContent = check.statement;
+      reset();
+      const reduce = root.closest('html')?.getAttribute('data-motion') === 'reduce';
+      quizCard.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+    };
+
+    const isLast = () => checkIndex === checks.length - 1;
 
     const answer = (choice: CheckAnswer) => {
       if (answered) return;
       answered = choice;
-      const correct = choice === item.check.answer;
+      const check = checks[checkIndex];
+      const correct = choice === check.answer;
       for (const [value, btn] of buttons) {
         btn.disabled = true;
         const selected = value === choice;
@@ -127,30 +172,52 @@ function buildQuizView(item: NewsItem): {
           el('span', {}, correct ? '정답이에요!' : '한 번 더 생각해 볼까요?'),
         ],
       );
-      const answerLabel = CHECK_ANSWER_LABELS[item.check.answer];
+      const answerLabel = CHECK_ANSWER_LABELS[check.answer];
       feedback.appendChild(heading);
       feedback.appendChild(
         el('p', { class: 'feedback-answer' }, [
           correct ? '이 문장은 ' : `고른 답은 ${CHECK_ANSWER_LABELS[choice]}이지만, 이 문장은 `,
           el('strong', {}, answerLabel),
-          correct ? '이에요.' : '이에요.',
+          '이에요.',
         ]),
       );
       feedback.appendChild(
-        el('p', { class: 'feedback-explanation', 'data-testid': 'feedback-explanation' }, item.check.explanation),
+        el('p', { class: 'feedback-explanation', 'data-testid': 'feedback-explanation' }, check.explanation),
       );
-      feedback.appendChild(
-        el('div', { class: 'feedback-actions' }, [
+
+      const actions: HTMLElement[] = [];
+      actions.push(
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn--outline',
+            'data-testid': 'quiz-retry',
+            on: { click: reset },
+          },
+          [icon('refresh', 18), '다시 생각해 보기'],
+        ),
+      );
+      if (!isLast()) {
+        actions.push(
           el(
             'button',
             {
               type: 'button',
-              class: 'btn btn--outline',
-              'data-testid': 'quiz-retry',
-              on: { click: reset },
+              class: 'btn btn--accent btn-pulse',
+              'data-testid': 'quiz-continue',
+              on: {
+                click: () => {
+                  checkIndex += 1;
+                  showCheck();
+                },
+              },
             },
-            [icon('refresh', 18), '다시 생각해 보기'],
+            [`다음 문항 (${checkIndex + 2}/${checks.length})`, icon('arrowRight', 18)],
           ),
+        );
+      } else {
+        actions.push(
           el(
             'a',
             {
@@ -160,8 +227,9 @@ function buildQuizView(item: NewsItem): {
             },
             ['만화 그리러 가기', icon('arrowRight', 20)],
           ),
-        ]),
-      );
+        );
+      }
+      feedback.appendChild(el('div', { class: 'feedback-actions' }, actions));
       feedback.hidden = false;
 
       const reduce = root.closest('html')?.getAttribute('data-motion') === 'reduce';
@@ -169,8 +237,9 @@ function buildQuizView(item: NewsItem): {
       heading.focus({ preventScroll: true });
     };
 
-    factBtn.addEventListener('click', () => answer('fact'));
-    opinionBtn.addEventListener('click', () => answer('opinion'));
+    for (const value of CHOICES) {
+      buttons.get(value)?.addEventListener('click', () => answer(value));
+    }
   };
 
   return { header, main, afterMount };

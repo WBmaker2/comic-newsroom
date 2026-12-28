@@ -84,6 +84,8 @@ export interface InspectorCallbacks {
   onOpenTemplateChange(): void;
   onCutCardExport(): void;
   onCutCardImport(): void;
+  onPanelEvidence(text: string): void;
+  isSimpleMode?(): boolean;
 }
 
 interface GeometryInputs {
@@ -187,8 +189,10 @@ export class Inspector {
     else if (selected.type === 'prop') this.buildPropFields(selected);
     else this.buildEffectFields(selected);
 
+    const simple = this.cbs.isSimpleMode?.() === true;
     this.buildTruthTagSection(selected);
-    if (multi) this.buildAlignSection(selectedIds.length);
+    this.buildEvidenceSection(selected);
+    if (multi && !simple) this.buildAlignSection(selectedIds.length);
     this.buildGeometrySection(selected);
     this.buildActionSection(selected);
   }
@@ -229,9 +233,38 @@ export class Inspector {
     );
     this.root.appendChild(
       h('section', { class: 'inspector-section' }, [
-        h('h3', { class: 'inspector-section-title' }, '사실·상상 표시'),
-        h('p', { class: 'helper-text' }, '이 요소가 확인 가능한 사실인지, 상상·과장인지 표시해요. 미리보기와 인쇄물에 작은 배지와 범례가 붙어요.'),
-        h('div', { class: 'seg seg--three', role: 'group', 'aria-label': '사실·상상 표시' }, buttons),
+        h('h3', { class: 'inspector-section-title' }, '사실·의견·상상 표시'),
+        h('p', { class: 'helper-text' }, '확인 가능한 사실, 사람의 판단(의견), 꾸며 낸 상상·과장을 구분해 표시해요. 미리보기와 인쇄물에 작은 배지와 범례가 붙어요.'),
+        h('div', { class: 'seg seg--four seg--wrap', role: 'group', 'aria-label': '사실·의견·상상 표시' }, buttons),
+      ]),
+    );
+  }
+
+  private buildEvidenceSection(selected: ComicElement): void {
+    const input = h('input', {
+      type: 'text',
+      id: 'insp-evidence',
+      class: 'input',
+      maxlength: 60,
+      value: selected.evidence ?? '',
+      placeholder: '예: 기사 2번째 줄, 친구 인터뷰',
+      autocomplete: 'off',
+      'data-testid': 'evidence-input',
+      on: {
+        input: (event) => {
+          const value = (event.currentTarget as HTMLInputElement).value;
+          this.cbs.onPatchElement(selected.id, { evidence: value.trim() ? value : undefined }, { coalesce: true });
+        },
+      },
+    }) as HTMLInputElement;
+    this.root.appendChild(
+      h('section', { class: 'inspector-section' }, [
+        h('h3', { class: 'inspector-section-title' }, '근거 메모 (선택)'),
+        h('div', { class: 'field' }, [
+          fieldHeader('어떤 근거로 표현했나요?', 'insp-evidence'),
+          input,
+          h('p', { class: 'helper-text' }, '짧게 적으면 글로 보기와 인쇄물 아래 범례에 함께 보여요. (60자 이하)'),
+        ]),
       ]),
     );
   }
@@ -578,6 +611,7 @@ export class Inspector {
     ];
     const inputs = {} as GeometryInputs;
     const grid = h('div', { class: 'geometry-grid' });
+    const locked = selected.locked === true;
     for (const def of defs) {
       const input = h('input', {
         type: 'number',
@@ -588,6 +622,7 @@ export class Inspector {
         step: def.step,
         value: formatNumber(selected[def.field]),
         inputmode: 'decimal',
+        disabled: locked,
         'aria-label': def.aria,
         'data-testid': `geometry-${def.field}`,
       }) as HTMLInputElement;
@@ -619,6 +654,7 @@ export class Inspector {
       h('section', { class: 'inspector-section' }, [
         h('h3', { class: 'inspector-section-title' }, '위치 · 크기 · 회전'),
         grid,
+        locked ? h('p', { class: 'helper-text inspector-locked-note' }, '잠긴 요소예요. 아래 ‘잠금 풀기’를 누르면 이동·크기 조절을 다시 할 수 있어요.') : null,
         h('p', { class: 'helper-text' }, '숫자를 바꾸거나 캔버스에서 요소를 선택한 뒤 방향키로도 움직일 수 있어요. (Shift+방향키 10칸)'),
       ]),
     );
@@ -645,6 +681,40 @@ export class Inspector {
         [icon(iconName, 18), label],
       );
 
+    const locked = selected.locked === true;
+    const hidden = selected.hidden === true;
+    const lockBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--outline btn--sm',
+        'aria-pressed': String(locked),
+        'data-testid': 'element-lock',
+        on: {
+          click: () => {
+            this.cbs.onPatchElement(selected.id, { locked: locked ? undefined : true }, { coalesce: false });
+            this.render();
+          },
+        },
+      },
+      [icon(locked ? 'lock' : 'settings', 18), locked ? '잠금 풀기' : '잠금'],
+    );
+    const hideBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--outline btn--sm',
+        'aria-pressed': String(hidden),
+        'data-testid': 'element-hide',
+        on: {
+          click: () => {
+            this.cbs.onPatchElement(selected.id, { hidden: hidden ? undefined : true }, { coalesce: false });
+            this.render();
+          },
+        },
+      },
+      [icon(hidden ? 'eye' : 'eyeOff', 18), hidden ? '다시 보이기' : '숨기기'],
+    );
     this.root.appendChild(
       h('section', { class: 'inspector-section' }, [
         h('h3', { class: 'inspector-section-title' }, '순서와 편집'),
@@ -656,9 +726,9 @@ export class Inspector {
           actionButton('붙여넣기', 'plus', 'element-paste', 'paste', '', '복사한 요소를 이 칸에 붙여넣기 (Ctrl/⌘+V)'),
           actionButton('삭제', 'trash', 'element-delete', 'delete', 'btn--danger-outline', '선택한 요소 삭제 (Delete)'),
         ]),
+        h('div', { class: 'action-grid align-grid--two layer-flags-row' }, [lockBtn, hideBtn]),
       ]),
     );
-    void selected;
   }
 
   // ── 선택 없음: 칸 배경 + 머리말 ──────────────────────────
@@ -723,13 +793,40 @@ export class Inspector {
 
       this.root.appendChild(
         h('section', { class: 'inspector-section' }, [
-          h('h3', { class: 'inspector-section-title' }, `${panelIndex + 1}번째 칸 사실·상상 표시`),
-          h('p', { class: 'helper-text' }, '이 칸 전체가 사실을 전하는 장면인지, 상상·과장된 장면인지 표시해요. 인쇄물에 작은 배지로 붙어요.'),
-          h('div', { class: 'seg seg--three', role: 'group', 'aria-label': '칸 사실·상상 표시' }, panelTruthButtons),
+          h('h3', { class: 'inspector-section-title' }, `${panelIndex + 1}번째 칸 사실·의견·상상 표시`),
+          h('p', { class: 'helper-text' }, '이 칸 전체가 사실을 전하는 장면인지, 의견·주장을 담은 장면인지, 상상·과장된 장면인지 표시해요. 인쇄물에 작은 배지로 붙어요.'),
+          h('div', { class: 'seg seg--four seg--wrap', role: 'group', 'aria-label': '칸 사실·의견·상상 표시' }, panelTruthButtons),
         ]),
       );
 
+      const panelEvidenceInput = h('input', {
+        type: 'text',
+        id: 'insp-panel-evidence',
+        class: 'input',
+        maxlength: 60,
+        value: panel.evidence ?? '',
+        placeholder: '예: 교내 안내문, 인터뷰 내용',
+        autocomplete: 'off',
+        'data-testid': 'panel-evidence-input',
+        on: {
+          input: (event) => {
+            const value = (event.currentTarget as HTMLInputElement).value;
+            this.cbs.onPanelEvidence(value);
+          },
+        },
+      }) as HTMLInputElement;
       this.root.appendChild(
+        h('section', { class: 'inspector-section' }, [
+          h('h3', { class: 'inspector-section-title' }, `${panelIndex + 1}번째 칸 근거 메모 (선택)`),
+          h('div', { class: 'field' }, [
+            fieldHeader('이 칸의 근거', 'insp-panel-evidence'),
+            panelEvidenceInput,
+            h('p', { class: 'helper-text' }, '글로 보기와 인쇄물 아래 범례에 함께 보여요. (60자 이하)'),
+          ]),
+        ]),
+      );
+
+      if (this.cbs.isSimpleMode?.() !== true) this.root.appendChild(
         h('section', { class: 'inspector-section' }, [
           h('h3', { class: 'inspector-section-title' }, '모둠 협동: 컷 카드'),
           h('p', { class: 'helper-text' }, '이 칸을 컷 카드 JSON으로 내보내 친구에게 건네거나, 친구가 만든 컷 카드를 이 칸에 넣어요. 가져오면 이 칸의 배경·요소·표시·메모가 컷 카드 내용으로 바뀌어요.'),

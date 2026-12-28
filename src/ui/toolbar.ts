@@ -1,6 +1,7 @@
 import type {
   BubbleKind,
   ComicElement,
+  FigureFace,
   FigurePose,
   PanelBackground,
 } from '../domain/types';
@@ -45,6 +46,7 @@ export interface ToolPanelState {
   activeTool: ToolId;
   panelLabel: string;
   background: PanelBackground | null;
+  simpleMode?: boolean;
 }
 
 export interface ToolbarCallbacks {
@@ -53,6 +55,7 @@ export interface ToolbarCallbacks {
   onBackground(background: PanelBackground): void;
   onFocusMasthead(): void;
   onMoreAction(action: MoreAction): void;
+  onTrayDragStart?(event: DragEvent, type: ComicElement['type'], partial: Record<string, unknown>): void;
 }
 
 export interface ToolDefinition {
@@ -72,7 +75,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   { id: 'more', label: '작업', icon: 'sparkles' },
 ];
 
-const POSE_FACE: Record<FigurePose, 'neutral' | 'happy' | 'surprised' | 'angry' | 'worried' | 'wink'> = {
+const POSE_FACE: Record<FigurePose, FigureFace> = {
   stand: 'neutral',
   walk: 'neutral',
   surprise: 'surprised',
@@ -81,6 +84,7 @@ const POSE_FACE: Record<FigurePose, 'neutral' | 'happy' | 'surprised' | 'angry' 
   point: 'neutral',
   sit: 'neutral',
   run: 'worried',
+  wave: 'happy',
 };
 
 function figureThumb(pose: FigurePose): SVGSVGElement {
@@ -165,19 +169,28 @@ function trayOption(
   testId: string,
   visual: SVGElement,
   onClick: () => void,
+  drag?: {
+    type: ComicElement['type'];
+    partial: Record<string, unknown>;
+    onDragStart?: (event: DragEvent, type: ComicElement['type'], partial: Record<string, unknown>) => void;
+  },
 ): HTMLButtonElement {
-  return el(
-    'button',
-    {
-      type: 'button',
-      class: 'tray-option',
-      'aria-label': `${label} 추가`,
-      'data-testid': testId,
-      title: `${label} 추가`,
-      on: { click: onClick },
-    },
-    [visual, el('span', { class: 'tray-option-label' }, label)],
-  ) as HTMLButtonElement;
+  const attrs: Parameters<typeof el>[1] = {
+    type: 'button',
+    class: 'tray-option',
+    'aria-label': `${label} 추가`,
+    'data-testid': testId,
+    title: `${label} 추가 — 누르거나 캔버스로 끌어다 놓아요`,
+    on: { click: onClick },
+  };
+  if (drag?.onDragStart) {
+    attrs.draggable = 'true';
+    attrs.on = {
+      ...(attrs.on ?? {}),
+      dragstart: (event) => drag.onDragStart?.(event as DragEvent, drag.type, drag.partial),
+    };
+  }
+  return el('button', attrs, [visual, el('span', { class: 'tray-option-label' }, label)]) as HTMLButtonElement;
 }
 
 /** 왼쪽 도구 패널: 도구 탭과 선택한 도구의 요소 고르기. */
@@ -195,7 +208,10 @@ export function renderToolPanel(
     ]),
   );
 
-  const tabs = el('div', { class: 'tool-tabs', role: 'group', 'aria-label': '요소 도구' }, TOOL_DEFINITIONS.map((tool) => {
+  const visibleTools = state.simpleMode
+    ? TOOL_DEFINITIONS.filter((tool) => tool.id !== 'background' && tool.id !== 'masthead')
+    : TOOL_DEFINITIONS;
+  const tabs = el('div', { class: 'tool-tabs', role: 'group', 'aria-label': '요소 도구' }, visibleTools.map((tool) => {
     const isActive = tool.id !== 'masthead' && state.activeTool === tool.id;
     return el(
       'button',
@@ -234,6 +250,7 @@ export function renderToolPanel(
         grid.appendChild(
           trayOption(POSE_LABELS[pose], `add-figure-${pose}`, figureThumb(pose), () =>
             cbs.onAdd('figure', { pose, face: POSE_FACE[pose] }),
+            { type: 'figure', partial: { pose, face: POSE_FACE[pose] }, onDragStart: cbs.onTrayDragStart },
           ),
         );
       }
@@ -247,6 +264,7 @@ export function renderToolPanel(
         grid.appendChild(
           trayOption(BUBBLE_KIND_LABELS[kind], `add-bubble-${kind}`, bubbleThumb(kind), () =>
             cbs.onAdd('bubble', { kind, autoTail: true }),
+            { type: 'bubble', partial: { kind, autoTail: true }, onDragStart: cbs.onTrayDragStart },
           ),
         );
       }
@@ -259,23 +277,26 @@ export function renderToolPanel(
       grid.appendChild(
         trayOption('위 자막', 'add-caption-top', captionThumb('top'), () =>
           cbs.onAdd('caption', { position: 'top' }),
+          { type: 'caption', partial: { position: 'top' }, onDragStart: cbs.onTrayDragStart },
         ),
       );
       grid.appendChild(
         trayOption('아래 자막', 'add-caption-bottom', captionThumb('bottom'), () =>
           cbs.onAdd('caption', { position: 'bottom' }),
+          { type: 'caption', partial: { position: 'bottom' }, onDragStart: cbs.onTrayDragStart },
         ),
       );
       tray.appendChild(grid);
       break;
     }
     case 'prop': {
-      addTrayHead('소품 추가', '장소와 분위기를 알려 주는 12가지 소품이에요.');
+      addTrayHead('소품 추가', '장소와 분위기를 알려 주는 16가지 소품이에요.');
       const grid = el('div', { class: 'tray-grid tray-grid--three' });
       for (const kind of PROP_ORDER) {
         grid.appendChild(
           trayOption(PROP_LABELS[kind], `add-prop-${kind}`, propThumb(kind), () =>
             cbs.onAdd('prop', { kind }),
+            { type: 'prop', partial: { kind }, onDragStart: cbs.onTrayDragStart },
           ),
         );
       }
@@ -289,6 +310,7 @@ export function renderToolPanel(
         grid.appendChild(
           trayOption(EFFECT_LABELS[kind], `add-effect-${kind}`, effectThumb(kind), () =>
             cbs.onAdd('effect', { kind }),
+            { type: 'effect', partial: { kind }, onDragStart: cbs.onTrayDragStart },
           ),
         );
       }

@@ -8,6 +8,8 @@ import type {
   TruthTag,
 } from '../domain/types';
 import { EditorStore, type SaveStatus, type StoreEvent } from '../app/store';
+import { registerFlushSave } from '../app/bridge';
+import { ProjectTabLock, createLockChannel } from '../app/tab-lock';
 import {
   BUBBLE_MAX_CHARS,
   CAPTION_MAX_CHARS,
@@ -22,6 +24,7 @@ import {
   duplicateElements,
   elementBaseLabel,
   findFreePlacement,
+  moveElementOrder,
   pasteElements,
   reorderZ,
   textCount,
@@ -82,7 +85,8 @@ import {
   projectExportFilename,
   serializeProject,
 } from '../export/project-json';
-import { compactDateLabel, downloadTextFile } from '../export/download';
+import { downloadTextFile } from '../export/download';
+import { projectCutCardFilename, projectPrivacyWarning } from '../export/file-names';
 import {
   MAX_CUT_CARD_BYTES,
   mergeCutIntoProject,
@@ -92,6 +96,10 @@ import {
 import { prepareComicPrint, printComic } from '../export/print';
 
 const SAVE_ERROR_TEXT = '이 기기 저장 공간이 부족해요. 사용하지 않는 작품을 정리해 주세요.';
+
+function round2Number(value: number): number {
+  return Math.round(value * 100) / 100;
+}
 
 function createFromTool(
   type: ComicElement['type'],
@@ -123,8 +131,13 @@ function buildEditorSkeleton(): {
   elementsPanel: HTMLElement;
   canvasPanel: HTMLElement;
   canvasStage: HTMLElement;
+  canvasScroll: HTMLElement;
+  canvasTools: HTMLElement;
+  editorGuide: HTMLElement;
+  readonlyBanner: HTMLElement;
   inspectorPanel: HTMLElement;
   saveErrorBanner: HTMLElement;
+  layout: HTMLElement;
 } {
   const toolsPanel = el('section', { class: 'tools-panel', id: 'tools-panel', 'aria-label': '요소 도구' });
   const elementsPanel = el('section', { class: 'elements-panel', id: 'elements-panel', 'aria-label': '요소 목록' });
@@ -133,6 +146,14 @@ function buildEditorSkeleton(): {
     'data-testid': 'canvas-stage',
     'aria-label': '만화 편집 캔버스. 요소 목록과 속성 패널에서도 편집할 수 있어요.',
   });
+  const canvasScroll = el('div', { class: 'canvas-scroll' }, [canvasStage]);
+  const canvasTools = el('div', { class: 'canvas-toolbar', 'aria-label': '캔버스 확대와 축소' });
+  const editorGuide = el('div', { class: 'editor-guide' });
+  const readonlyBanner = el(
+    'div',
+    { class: 'readonly-banner', role: 'status', 'data-testid': 'readonly-banner', hidden: true },
+    [icon('lock', 18), el('span', {}, '다른 탭에서 이 작품을 편집하고 있어요. 이 탭은 읽기 전용이에요. 작품을 내보내거나 미리보기만 할 수 있어요.')],
+  );
   const saveErrorBanner = el(
     'div',
     { class: 'save-error-banner', role: 'alert', 'data-testid': 'save-error-banner', hidden: true },
@@ -140,10 +161,13 @@ function buildEditorSkeleton(): {
   );
   const canvasPanel = el('section', { class: 'canvas-panel', 'aria-label': '편집 캔버스' }, [
     saveErrorBanner,
-    canvasStage,
+    readonlyBanner,
+    editorGuide,
+    canvasTools,
+    canvasScroll,
     el('p', { class: 'canvas-hint' }, [
       icon('info', 16),
-      el('span', {}, '칸을 누르고 요소를 끌어 옮겨 보세요. 모서리 핸들은 크기, 위쪽 동그라미는 회전(15° 스냅), Shift+드래그는 스냅 잠시 끄기예요.'),
+      el('span', {}, '칸을 누르고 요소를 끌어 옮겨 보세요. 모서리 핸들은 크기, 위쪽 동그라미는 회전(15° 스냅), Shift+드래그는 스냅 잠시 끄기예요. 도구를 캔버스로 끌어다 놓아도 돼요.'),
     ]),
   ]);
   const inspectorPanel = el('aside', {
@@ -161,7 +185,7 @@ function buildEditorSkeleton(): {
     inspectorPanel,
   ]);
   const shell = el('div', { class: 'editor-shell' }, [topbar, layout]);
-  return { shell, topbar, toolsPanel, elementsPanel, canvasPanel, canvasStage, inspectorPanel, saveErrorBanner };
+  return { shell, topbar, toolsPanel, elementsPanel, canvasPanel, canvasStage, canvasScroll, canvasTools, editorGuide, readonlyBanner, inspectorPanel, saveErrorBanner, layout };
 }
 
 export async function renderEditor(
@@ -210,8 +234,53 @@ export async function renderEditor(
   }
 
   const loadedProject = project;
+
+  // ── 같은 작품 다중 탭 편집 잠금 ─────────────────────────────
+  let readOnly = false;
+  let onStolenHandler: (() => void) | null = null;
+  const tabLock = new ProjectTabLock(loadedProject.id, {
+    channel: createLockChannel(),
+    onStolen: () => onStolenHandler?.(),
+  });
+  if (tabLock.acquire() === 'blocked') {
+    const continueBtn = el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--accent',
+        'data-testid': 'lock-continue',
+        on: {
+          click: () => {
+            tabLock.steal();
+            ctx.refreshView();
+          },
+        },
+      },
+      [icon('lock', 18), '이 탭에서 계속 편집'],
+    );
+    container.appendChild(
+      el('div', { class: 'site-shell flow-shell editor-lock-page' }, [
+        createFlowHeader(4),
+        el('main', { class: 'page flow-page editor-lock-screen', 'data-testid': 'editor-lock-screen' }, [
+          el('p', { class: 'eyebrow' }, '다른 탭에서 편집 중'),
+          el('h1', {}, '이 작품은 다른 탭에서 편집하고 있어요'),
+          el('p', { class: 'flow-lead' }, '같은 작품을 두 탭에서 동시에 고치면 나중에 저장한 내용이 다른 내용을 덮어쓸 수 있어요. 한 탭에서 먼저 마무리하거나, 이 탭에서 계속 편집할지 골라 주세요.'),
+          el('div', { class: 'hero-actions' }, [
+            el('a', { class: 'btn btn--outline btn--lg', href: '#/home' }, [icon('arrowLeft', 18), '홈으로']),
+            continueBtn,
+          ]),
+        ]),
+      ]),
+    );
+    return {
+      cleanup: () => {
+        tabLock.release();
+      },
+    };
+  }
   const store = new EditorStore(loadedProject, {
     save: async (next) => {
+      if (readOnly) return;
       await putProject(next);
       try {
         await recordProjectSnapshot(next);
@@ -382,10 +451,19 @@ export async function renderEditor(
       on: {
         click: () => {
           store.flushHistoryCommit();
+          previewOpened = true;
+          renderGuide();
           openPreviewModal({
             project: store.project,
             highContrast: ctx.getSettings().highContrast,
-            onPrint: () => printComic(store.project, { highContrast: ctx.getSettings().highContrast }),
+            descriptiveFileNames: ctx.getSettings().descriptiveFileNames,
+            rubric: ctx.getSettings().lessonRubric,
+            onSaveAltText: saveAltText,
+            onPrint: (paper) =>
+              printComic(store.project, {
+                highContrast: ctx.getSettings().highContrast,
+                paper: paper === 'a3' ? 'a3' : 'a4',
+              }),
           });
         },
       },
@@ -460,13 +538,184 @@ export async function renderEditor(
   );
 
   // ── 상태 ──────────────────────────────────────────────────
-  let activeTool: ToolId = 'figure';
+  const simpleMode = ctx.getSettings().simpleMode === true;
+  if (simpleMode) dom.shell.classList.add('is-simple-mode');
+  let activeTool: ToolId = simpleMode ? 'figure' : 'figure';
   let snapGuides: CanvasGuides | null = null;
   let renderedPanelId: string | null = null;
   let renderedBackgroundKey: string | null = null;
   let rafId: number | null = null;
   let pngBusy = false;
   let copiedElements: ComicElement[] = [];
+  let previewOpened = false;
+  let zoom = 1;
+  let contextMenu: HTMLElement | null = null;
+  let longPressTimer: ReturnType<typeof setTimeout> | null = null;
+  let longPressStart: { x: number; y: number; elementId: string } | null = null;
+  const TIP_KEY = 'comic-newsroom:v1:editor-tip-dismissed';
+  let tipDismissed = false;
+  try {
+    tipDismissed = localStorage.getItem(TIP_KEY) === '1';
+  } catch {
+    tipDismissed = false;
+  }
+
+  // ── 수업 모드 안내·체크리스트·처음 사용 팁 ─────────────────
+  function renderGuide(): void {
+    clearNode(dom.editorGuide);
+    const total = store.project.panels.reduce((sum, panel) => sum + panel.elements.length, 0);
+    if (simpleMode) {
+      const steps: Array<{ label: string; done: boolean; note?: string }> = [
+        { label: '소식 읽기', done: true },
+        { label: '확인 퀴즈', done: true, note: store.project.checkSkipped ? '건너뜀' : '완료' },
+        { label: '템플릿 고르기', done: true },
+        { label: '만화 만들기', done: total > 0, note: total > 0 ? `요소 ${total}개` : '요소를 넣어 보세요' },
+        { label: '미리보기·전시', done: previewOpened, note: previewOpened ? '확인함' : '미리보기를 열어 보세요' },
+      ];
+      const list = el('ol', { class: 'editor-checklist-list' });
+      steps.forEach((step, index) => {
+        list.appendChild(
+          el(
+            'li',
+            {
+              class: `editor-checklist-item${step.done ? ' is-done' : ''}`,
+              'data-testid': `checklist-step-${index + 1}`,
+              'aria-label': `${index + 1}단계 ${step.label} ${step.done ? '완료' : '남음'}${step.note ? ` (${step.note})` : ''}`,
+            },
+            [
+              el('span', { class: 'editor-checklist-mark', 'aria-hidden': 'true' }, step.done ? icon('check', 14) : String(index + 1)),
+              el('span', { class: 'editor-checklist-text' }, [
+                el('strong', {}, step.label),
+                step.note ? el('small', {}, step.note) : null,
+              ]),
+            ],
+          ),
+        );
+      });
+      dom.editorGuide.appendChild(
+        el('section', { class: 'editor-checklist', 'aria-label': '수업 모드 5단계 체크리스트' }, [
+          el('div', { class: 'editor-checklist-head' }, [
+            el('strong', {}, '오늘의 만화 신문 만들기'),
+            el(
+              'button',
+              {
+                type: 'button',
+                class: 'btn btn--ghost btn--sm',
+                'data-testid': 'exit-simple-mode',
+                on: {
+                  click: () => {
+                    ctx.updateSettings({ simpleMode: false });
+                    ctx.refreshView();
+                  },
+                },
+              },
+              '자세히 보기',
+            ),
+          ]),
+          list,
+        ]),
+      );
+    }
+    if (!simpleMode && !tipDismissed) {
+      dom.editorGuide.appendChild(
+        el('div', { class: 'editor-tip', role: 'note', 'data-testid': 'editor-tip' }, [
+          icon('info', 16),
+          el('p', {}, [
+            el('strong', {}, '처음이세요? '),
+            '① 왼쪽 도구를 고르고 ② 칸을 누른 뒤 ③ 요소를 끌어 옮겨 보세요. 도구를 캔버스로 끌어다 놓아도 돼요. 두 번 누르면 글을 바로 고칠 수 있어요.',
+          ]),
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn--ghost btn--sm',
+              'data-testid': 'dismiss-editor-tip',
+              on: {
+                click: () => {
+                  tipDismissed = true;
+                  try {
+                    localStorage.setItem(TIP_KEY, '1');
+                  } catch {
+                    // 무시
+                  }
+                  renderGuide();
+                },
+              },
+            },
+            '확인했어요',
+          ),
+        ]),
+      );
+    }
+  }
+
+  // ── 캔버스 확대·축소(버튼 + 두 손가락 핀치) ────────────────
+  const zoomLabel = el('span', { class: 'canvas-zoom-label', 'data-testid': 'zoom-label', 'aria-live': 'polite' }, '100%');
+  const applyZoom = (next: number): void => {
+    zoom = Math.max(0.8, Math.min(2, Math.round(next * 100) / 100));
+    dom.canvasStage.style.width = zoom === 1 ? '' : `${Math.round(zoom * 100)}%`;
+    dom.canvasStage.style.maxWidth = zoom > 1 ? 'none' : '';
+    zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+  };
+  dom.canvasTools.append(
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--ghost btn--icon canvas-zoom-btn',
+        'aria-label': '캔버스 축소',
+        title: '축소',
+        'data-testid': 'zoom-out',
+        on: { click: () => applyZoom(zoom - 0.1) },
+      },
+      icon('zoomOut', 18),
+    ),
+    zoomLabel,
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--ghost btn--icon canvas-zoom-btn',
+        'aria-label': '캔버스 확대',
+        title: '확대',
+        'data-testid': 'zoom-in',
+        on: { click: () => applyZoom(zoom + 0.1) },
+      },
+      icon('zoomIn', 18),
+    ),
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--ghost btn--sm canvas-zoom-btn',
+        'data-testid': 'zoom-reset',
+        on: { click: () => applyZoom(1) },
+      },
+      '100%',
+    ),
+    el('span', { class: 'canvas-zoom-tip' }, '두 손가락으로도 확대·축소할 수 있어요'),
+  );
+  let pinchStart: { dist: number; zoom: number } | null = null;
+  const touchDistance = (touches: TouchList): number =>
+    Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+  const onCanvasTouchStart = (event: TouchEvent): void => {
+    if (event.touches.length === 2) {
+      pinchStart = { dist: Math.max(1, touchDistance(event.touches)), zoom };
+    }
+  };
+  const onCanvasTouchMove = (event: TouchEvent): void => {
+    if (event.touches.length === 2 && pinchStart) {
+      event.preventDefault();
+      applyZoom((pinchStart.zoom * touchDistance(event.touches)) / pinchStart.dist);
+    }
+  };
+  const onCanvasTouchEnd = (event: TouchEvent): void => {
+    if (event.touches.length < 2) pinchStart = null;
+  };
+  dom.canvasScroll.addEventListener('touchstart', onCanvasTouchStart, { passive: true });
+  dom.canvasScroll.addEventListener('touchmove', onCanvasTouchMove, { passive: false });
+  dom.canvasScroll.addEventListener('touchend', onCanvasTouchEnd, { passive: true });
+  dom.canvasScroll.addEventListener('touchcancel', onCanvasTouchEnd, { passive: true });
 
   const getPanel = (panelId: string): Panel | null =>
     store.project.panels.find((panel) => panel.id === panelId) ?? null;
@@ -491,6 +740,199 @@ export async function renderEditor(
     }
     return null;
   };
+
+  // ── 도구에서 캔버스로 끌어다 놓기 ─────────────────────────
+  const onCanvasDragOver = (event: DragEvent): void => {
+    if (readOnly) return;
+    if (event.dataTransfer?.types.includes('application/x-comic-tool')) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      dom.canvasScroll.classList.add('is-drop-target');
+    }
+  };
+  const onCanvasDragLeave = (event: DragEvent): void => {
+    const related = event.relatedTarget as Node | null;
+    if (!related || !dom.canvasScroll.contains(related)) dom.canvasScroll.classList.remove('is-drop-target');
+  };
+  const onCanvasDrop = (event: DragEvent): void => {
+    dom.canvasScroll.classList.remove('is-drop-target');
+    if (readOnly) return;
+    const raw = event.dataTransfer?.getData('application/x-comic-tool');
+    if (!raw) return;
+    event.preventDefault();
+    let parsed: { type?: unknown; partial?: unknown } | null = null;
+    try {
+      parsed = JSON.parse(raw) as { type?: unknown; partial?: unknown };
+    } catch {
+      parsed = null;
+    }
+    const type = parsed?.type;
+    if (
+      type !== 'figure' &&
+      type !== 'bubble' &&
+      type !== 'caption' &&
+      type !== 'prop' &&
+      type !== 'effect'
+    ) {
+      return;
+    }
+    const partial =
+      parsed && typeof parsed.partial === 'object' && parsed.partial !== null
+        ? (parsed.partial as Record<string, unknown>)
+        : {};
+    const svg = dom.canvasStage.querySelector<SVGSVGElement>('svg.comic-svg--edit');
+    if (!svg) return;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return;
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(ctm.inverse());
+    const slots = slotsForTemplate(store.project.templateId);
+    const panelIndex = slots.findIndex(
+      (slot) => point.x >= slot.x && point.x <= slot.x + slot.w && point.y >= slot.y && point.y <= slot.y + slot.h,
+    );
+    if (panelIndex < 0) return;
+    const panel = store.project.panels[panelIndex];
+    if (!panel) return;
+    store.selectPanel(panel.id);
+    addElementFromTool(type, partial, { panelId: panel.id, pageX: point.x, pageY: point.y });
+  };
+  dom.canvasScroll.addEventListener('dragover', onCanvasDragOver);
+  dom.canvasScroll.addEventListener('dragleave', onCanvasDragLeave);
+  dom.canvasScroll.addEventListener('drop', onCanvasDrop);
+
+  // ── 길게 눌러 빠른 메뉴(터치) ─────────────────────────────
+  const closeContextMenu = (): void => {
+    if (contextMenu) {
+      contextMenu.remove();
+      contextMenu = null;
+    }
+    document.removeEventListener('pointerdown', onDocPointerDownForMenu, true);
+    document.removeEventListener('keydown', onMenuKeydown, true);
+    window.removeEventListener('resize', closeContextMenu);
+    window.removeEventListener('scroll', closeContextMenu, true);
+  };
+  function onMenuKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeContextMenu();
+    }
+  }
+  function onDocPointerDownForMenu(event: PointerEvent): void {
+    if (contextMenu && event.target instanceof Node && contextMenu.contains(event.target)) return;
+    closeContextMenu();
+  }
+  function openContextMenu(clientX: number, clientY: number, elementId: string): void {
+    if (readOnly) return;
+    closeContextMenu();
+    const ctxInfo = getElementContext(elementId);
+    if (!ctxInfo) return;
+    store.selectElement(elementId, ctxInfo.panel.id);
+    const item = (label: string, testId: string, action: () => void, danger = false) =>
+      el(
+        'button',
+        {
+          type: 'button',
+          role: 'menuitem',
+          class: `canvas-context-item${danger ? ' canvas-context-item--danger' : ''}`,
+          'data-testid': testId,
+          on: {
+            click: () => {
+              closeContextMenu();
+              action();
+            },
+          },
+        },
+        label,
+      );
+    const menu = el('div', { class: 'canvas-context-menu', role: 'menu', 'data-testid': 'context-menu', 'aria-label': '요소 빠른 메뉴' }, [
+      el('strong', { class: 'canvas-context-title' }, buildNamesSnapshot().get(elementId) ?? '요소'),
+      item('복제', 'ctx-duplicate', () => duplicateSelected()),
+      item('맨 앞으로', 'ctx-front', () => handleInspectorAction('front')),
+      item('맨 뒤로', 'ctx-back', () => handleInspectorAction('back')),
+      item('삭제', 'ctx-delete', () => deleteSelected(), true),
+      item('닫기', 'ctx-close', () => undefined),
+    ]);
+    document.body.appendChild(menu);
+    const rect = menu.getBoundingClientRect();
+    const x = Math.min(Math.max(8, clientX - rect.width / 2), Math.max(8, window.innerWidth - rect.width - 8));
+    const y = Math.min(Math.max(8, clientY - rect.height - 12), Math.max(8, window.innerHeight - rect.height - 8));
+    menu.style.left = `${Math.round(x)}px`;
+    menu.style.top = `${Math.round(y)}px`;
+    contextMenu = menu;
+    document.addEventListener('pointerdown', onDocPointerDownForMenu, true);
+    document.addEventListener('keydown', onMenuKeydown, true);
+    window.addEventListener('resize', closeContextMenu);
+    window.addEventListener('scroll', closeContextMenu, true);
+  }
+  const onLongPressDown = (event: PointerEvent): void => {
+    if (readOnly || event.pointerType !== 'touch') return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest('[data-handle]')) return;
+    const elementEl = target.closest('[data-element-id]');
+    const id = elementEl?.getAttribute('data-element-id');
+    if (!id) return;
+    if (longPressTimer !== null) clearTimeout(longPressTimer);
+    longPressStart = { x: event.clientX, y: event.clientY, elementId: id };
+    longPressTimer = setTimeout(() => {
+      longPressTimer = null;
+      const start = longPressStart;
+      longPressStart = null;
+      if (start) openContextMenu(start.x, start.y, start.elementId);
+    }, 550);
+  };
+  const cancelLongPress = (event?: PointerEvent): void => {
+    if (event && longPressStart) {
+      const dist = Math.hypot(event.clientX - longPressStart.x, event.clientY - longPressStart.y);
+      if (dist < 9 && event.type === 'pointermove') return;
+    }
+    if (longPressTimer !== null) {
+      clearTimeout(longPressTimer);
+      longPressTimer = null;
+    }
+    longPressStart = null;
+  };
+  dom.canvasStage.addEventListener('pointerdown', onLongPressDown, true);
+  dom.canvasStage.addEventListener('pointermove', cancelLongPress, true);
+  dom.canvasStage.addEventListener('pointerup', cancelLongPress, true);
+  dom.canvasStage.addEventListener('pointercancel', cancelLongPress, true);
+
+  // ── 만화 글 설명·근거 메모 ────────────────────────────────
+  function saveAltText(raw: string): void {
+    if (readOnly) return;
+    const cleaned = sanitizeMultiline(raw, 500);
+    if (containsPersonalPattern(cleaned)) {
+      showToast('만화 설명글에 연락처나 이메일처럼 개인정보로 보이는 내용은 넣을 수 없어요.', 'error');
+      return;
+    }
+    const changed = store.apply(
+      (p) => ({ ...p, altText: cleaned || undefined }),
+      { label: '만화 글 설명' },
+    );
+    if (changed) {
+      scheduleCanvas();
+      showToast(cleaned ? '만화 설명글을 저장했어요.' : '자동 요약 설명으로 되돌렸어요.', 'success');
+    }
+  }
+
+  function handlePanelEvidence(raw: string): void {
+    if (readOnly) return;
+    const panelId = store.activePanelId;
+    if (!getPanel(panelId)) return;
+    const cleaned = cleanText(raw, 60);
+    if (containsPersonalPattern(cleaned)) {
+      showToast('근거 메모에 연락처나 이메일처럼 개인정보로 보이는 내용은 넣을 수 없어요.', 'error');
+      return;
+    }
+    store.updateCoalesced(
+      (p) => ({
+        ...p,
+        panels: p.panels.map((panel) =>
+          panel.id === panelId ? { ...panel, evidence: cleaned || undefined } : panel,
+        ),
+      }),
+      '칸 근거 메모',
+    );
+  }
 
   // ── 캔버스 ────────────────────────────────────────────────
   const renderCanvasNow = (): void => {
@@ -536,6 +978,7 @@ export async function renderEditor(
         activeTool,
         panelLabel: `${panelIndex + 1}번째 칸`,
         background: panel.background,
+        simpleMode,
       },
       {
         onSelectTool: (tool) => {
@@ -543,6 +986,17 @@ export async function renderEditor(
           renderTools();
         },
         onAdd: (type, partial) => addElementFromTool(type, partial),
+        onTrayDragStart: (event, type, partial) => {
+          if (readOnly) {
+            event.preventDefault();
+            return;
+          }
+          if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'copy';
+            event.dataTransfer.setData('application/x-comic-tool', JSON.stringify({ type, partial }));
+            event.dataTransfer.setData('text/plain', `${type} 추가`);
+          }
+        },
         onBackground: (background) => {
           applyBackground(background);
           if (!store.selectedId) inspector.render();
@@ -565,6 +1019,27 @@ export async function renderEditor(
         else store.selectElement(id, panelId);
       },
       onFocusInspector: () => inspector.focusFirst(),
+      onReorder: (dragId, targetId, panelId) => {
+        if (readOnly) return;
+        const changed = store.apply(
+          (p) => {
+            let didChange = false;
+            const panels = p.panels.map((panel) => {
+              if (panel.id !== panelId) return panel;
+              const nextElements = moveElementOrder(panel.elements, dragId, targetId);
+              if (nextElements === panel.elements) return panel;
+              didChange = true;
+              return { ...panel, elements: nextElements };
+            });
+            return didChange ? { ...p, panels } : p;
+          },
+          { label: '레이어 순서 변경' },
+        );
+        if (changed) {
+          refreshSelectionViews();
+          announce('레이어 순서를 바꿨어요.');
+        }
+      },
     });
   };
 
@@ -600,6 +1075,8 @@ export async function renderEditor(
     onOpenTemplateChange: () => openTemplateChange(),
     onCutCardExport: () => exportCutCard(),
     onCutCardImport: () => importCutCard(),
+    onPanelEvidence: (text) => handlePanelEvidence(text),
+    isSimpleMode: () => simpleMode,
   });
 
   let cachedNames: { project: ComicProject; names: Map<string, string> } | null = null;
@@ -617,6 +1094,7 @@ export async function renderEditor(
     scheduleCanvas();
     updateHistoryButtons();
     syncTopbarTitle();
+    renderGuide();
   };
 
   const refreshAll = (): void => {
@@ -626,6 +1104,7 @@ export async function renderEditor(
     scheduleCanvas();
     updateHistoryButtons();
     syncTopbarTitle();
+    renderGuide();
   };
 
   function syncTopbarTitle(): void {
@@ -658,6 +1137,7 @@ export async function renderEditor(
         syncTopbarTitle();
         inspector.syncGeometry(store.getSelected());
         renderElements();
+        renderGuide();
         scheduleCanvas();
         break;
       case 'select':
@@ -681,19 +1161,34 @@ export async function renderEditor(
   };
   store.onEvent = storeEventHandler;
 
-  function addElementFromTool(type: ComicElement['type'], partial: Record<string, unknown>): void {
-    const panel = getPanel(store.activePanelId) ?? store.project.panels[0];
+  function addElementFromTool(
+    type: ComicElement['type'],
+    partial: Record<string, unknown>,
+    drop?: { panelId: string; pageX: number; pageY: number },
+  ): void {
+    if (readOnly) return;
+    const panel = (drop ? getPanel(drop.panelId) : getPanel(store.activePanelId)) ?? store.project.panels[0];
     if (!panel) return;
     const ctxInfo = getSlotForPanel(panel.id);
     if (!ctxInfo) return;
     const { slot } = ctxInfo;
     const base = createFromTool(type, partial, slot);
-    const spot = findFreePlacement(
-      panel,
-      slot,
-      { w: base.w, h: base.h },
-      { x: base.x, y: base.y },
-    );
+    let spot: { x: number; y: number };
+    if (drop) {
+      const rawX = ((drop.pageX - slot.x) / slot.w) * 100 - base.w / 2;
+      const rawY = ((drop.pageY - slot.y) / slot.h) * 100 - base.h / 2;
+      spot = {
+        x: round2Number(clamp(rawX, 0, Math.max(0, 100 - base.w))),
+        y: round2Number(clamp(rawY, 0, Math.max(0, 100 - base.h))),
+      };
+    } else {
+      spot = findFreePlacement(
+        panel,
+        slot,
+        { w: base.w, h: base.h },
+        { x: base.x, y: base.y },
+      );
+    }
     let created: ComicElement = clampToPanel({ ...base, x: spot.x, y: spot.y });
     created = autoSizeElement(created, slot, { shrink: true, balance: true, maxLines: 3 });
     created = clampToPanel(created);
@@ -767,7 +1262,10 @@ export async function renderEditor(
   }
 
   function patchLabel(patch: Record<string, unknown>): string {
-    if ('truthTag' in patch) return '사실·상상 표시';
+    if ('truthTag' in patch) return '사실·의견·상상 표시';
+    if ('evidence' in patch) return '근거 메모';
+    if ('locked' in patch) return '요소 잠금';
+    if ('hidden' in patch) return '요소 숨기기';
     if ('tail' in patch || 'autoTail' in patch) return '꼬리 방향';
     if ('fontSize' in patch || 'vertical' in patch) return '글자 모양';
     if ('position' in patch) return '자막 위치';
@@ -780,11 +1278,22 @@ export async function renderEditor(
     patch: Record<string, unknown>,
     opts: PatchOptions = {},
   ): void {
+    if (readOnly) return;
     const ctxInfo = getElementContext(id);
     if (!ctxInfo) return;
     const { panel, slot } = ctxInfo;
+    let safePatch = patch;
+    if ('evidence' in patch) {
+      const raw = patch.evidence;
+      const cleaned = cleanText(typeof raw === 'string' ? raw : '', 60);
+      if (containsPersonalPattern(cleaned)) {
+        showToast('근거 메모에 연락처나 이메일처럼 개인정보로 보이는 내용은 넣을 수 없어요.', 'error');
+        return;
+      }
+      safePatch = { ...patch, evidence: cleaned || undefined };
+    }
     const mutate = (element: ComicElement): ComicElement => {
-      let next = { ...element, ...patch } as ComicElement;
+      let next = { ...element, ...safePatch } as ComicElement;
       if (opts.repositionCaption && next.type === 'caption') {
         next = autoSizeElement(next, slot, { shrink: false });
         const y = next.position === 'top' ? 4 : 100 - next.h - 4;
@@ -812,8 +1321,9 @@ export async function renderEditor(
   }
 
   function handleGeometry(field: GeometryField, value: number): void {
+    if (readOnly) return;
     const selected = store.getSelected();
-    if (!selected) return;
+    if (!selected || selected.locked === true) return;
     const ctxInfo = getElementContext(selected.id);
     if (!ctxInfo) return;
     const { panel, slot } = ctxInfo;
@@ -843,7 +1353,12 @@ export async function renderEditor(
     const ctxInfo = getElementContext(selected.id);
     if (!ctxInfo) return;
     const { panel, slot } = ctxInfo;
-    const ids = store.selectedIds.length ? [...store.selectedIds] : [selected.id];
+    const allIds = store.selectedIds.length ? [...store.selectedIds] : [selected.id];
+    const ids = allIds.filter((id) => panel.elements.find((item) => item.id === id)?.locked !== true);
+    if (!ids.length) {
+      showToast('잠긴 요소는 복제할 수 없어요. 먼저 잠금을 풀어 주세요.', 'info');
+      return;
+    }
     const total = store.project.panels.reduce((sum, item) => sum + item.elements.length, 0);
     if (panel.elements.length + ids.length > 40) {
       const message = '이 칸에는 요소를 40개까지 넣을 수 있어요.';
@@ -859,7 +1374,7 @@ export async function renderEditor(
     }
     const result = duplicateElements(panel, ids, slot);
     if (!result) return;
-    const newIds = result.elements.map((el) => el.id);
+    const newIds = result.elements.filter((el) => !ids.includes(el.id)).map((el) => el.id);
     store.apply(
       (p) => ({
         ...p,
@@ -878,7 +1393,13 @@ export async function renderEditor(
     const ctxInfo = getElementContext(selected.id);
     if (!ctxInfo) return;
     const { panel } = ctxInfo;
-    const ids = store.selectedIds.length ? [...store.selectedIds] : [selected.id];
+    const allIds = store.selectedIds.length ? [...store.selectedIds] : [selected.id];
+    const ids = allIds.filter((id) => panel.elements.find((item) => item.id === id)?.locked !== true);
+    if (!ids.length) {
+      showToast('잠긴 요소는 삭제할 수 없어요. 먼저 잠금을 풀어 주세요.', 'info');
+      announce('잠긴 요소는 삭제할 수 없어요.');
+      return;
+    }
     const wanted = new Set(ids);
     store.apply(
       (p) => ({
@@ -954,8 +1475,13 @@ export async function renderEditor(
 
   function handleAlign(mode: AlignMode): void {
     const panel = getPanel(store.activePanelId);
-    const ids = [...store.selectedIds];
-    if (!panel || ids.length < 2) return;
+    const ids = store.selectedIds.filter(
+      (id) => panel?.elements.find((item) => item.id === id)?.locked !== true,
+    );
+    if (!panel || ids.length < 2) {
+      if (panel && store.selectedIds.length >= 2) showToast('잠긴 요소를 뺀 나머지가 2개 미만이라 정렬할 수 없어요.', 'info');
+      return;
+    }
     const changed = store.apply(
       (p) => {
         let didChange = false;
@@ -978,7 +1504,9 @@ export async function renderEditor(
 
   function handleDistribute(axis: 'x' | 'y'): void {
     const panel = getPanel(store.activePanelId);
-    const ids = [...store.selectedIds];
+    const ids = store.selectedIds.filter(
+      (id) => panel?.elements.find((item) => item.id === id)?.locked !== true,
+    );
     if (!panel) return;
     if (ids.length < 3) {
       showToast('균등 배분은 요소 3개 이상을 골랐을 때 할 수 있어요.', 'info');
@@ -1014,7 +1542,7 @@ export async function renderEditor(
           panel.id === panelId ? { ...panel, truthTag: tag ?? undefined } : panel,
         ),
       }),
-      { label: '칸 사실·상상 표시' },
+      { label: '칸 사실·의견·상상 표시' },
     );
   }
 
@@ -1082,6 +1610,7 @@ export async function renderEditor(
         await recordProjectSnapshot(store.project, { force: true });
       },
       onRestore: (snapshotProject) => restoreSnapshotProject(snapshotProject),
+      highContrast: ctx.getSettings().highContrast,
     });
   }
 
@@ -1090,7 +1619,9 @@ export async function renderEditor(
     if (!ctxInfo) return;
     try {
       const text = serializeCutCard(store.project, ctxInfo.panelIndex);
-      const filename = `comic-newsroom-cut_${compactDateLabel(store.project.masthead.dateLabel)}_${ctxInfo.panelIndex + 1}컷.json`;
+      const filename = projectCutCardFilename(store.project, ctxInfo.panelIndex, {
+        descriptive: ctx.getSettings().descriptiveFileNames,
+      });
       downloadTextFile(filename, text, 'application/json');
       showToast(`이 칸을 컷 카드로 저장했어요: ${filename}`, 'success');
       announce(`${ctxInfo.panelIndex + 1}번째 칸을 컷 카드로 내보냈어요.`);
@@ -1105,6 +1636,7 @@ export async function renderEditor(
   }
 
   async function handleCutCardFile(file: File): Promise<void> {
+    if (readOnly) return;
     if (file.size > MAX_CUT_CARD_BYTES) {
       await openMessageDialog({
         title: '컷 카드를 가져오지 못했어요',
@@ -1157,6 +1689,14 @@ export async function renderEditor(
     }
   }
 
+  function openTranscript(): void {
+    store.flushHistoryCommit();
+    openTranscriptModal(store.project, {
+      descriptive: ctx.getSettings().descriptiveFileNames,
+      onSaveAltText: saveAltText,
+    });
+  }
+
   function handleMoreAction(action: MoreAction): void {
     switch (action) {
       case 'template':
@@ -1166,7 +1706,7 @@ export async function renderEditor(
         openStoryboard();
         break;
       case 'transcript':
-        openTranscriptModal(store.project);
+        openTranscript();
         break;
       case 'history':
         openHistoryModal(store);
@@ -1183,6 +1723,7 @@ export async function renderEditor(
   }
 
   function handleInspectorAction(action: InspectorAction): void {
+    if (readOnly) return;
     const selected = store.getSelected();
     if (!selected) return;
     if (action === 'delete') {
@@ -1298,13 +1839,20 @@ export async function renderEditor(
   // ── 내보내기 동작 ─────────────────────────────────────────
   async function handlePngDownload(): Promise<void> {
     if (pngBusy) return;
+    const warning = projectPrivacyWarning(store.project);
+    if (warning) {
+      await openMessageDialog({ title: 'PNG로 저장하기 전에 확인해 주세요', message: warning });
+      return;
+    }
     pngBusy = true;
     pngBtn.disabled = true;
     const label = pngBtn.querySelector('span');
     const previousLabel = label?.textContent ?? 'PNG 저장';
     if (label) label.textContent = '만드는 중…';
     try {
-      const { filename } = await downloadProjectPng(store.project);
+      const { filename } = await downloadProjectPng(store.project, {
+        descriptive: ctx.getSettings().descriptiveFileNames,
+      });
       showToast(`PNG로 저장했어요: ${filename}`, 'success');
     } catch (error) {
       await openMessageDialog({
@@ -1326,8 +1874,13 @@ export async function renderEditor(
   }
 
   function handleJsonExport(): void {
+    const warning = projectPrivacyWarning(store.project);
+    if (warning) {
+      void openMessageDialog({ title: 'JSON으로 저장하기 전에 확인해 주세요', message: warning });
+      return;
+    }
     const text = serializeProject(store.project);
-    const filename = projectExportFilename(store.project);
+    const filename = projectExportFilename(store.project, ctx.getSettings().descriptiveFileNames);
     downloadTextFile(filename, text, 'application/json');
     showToast(`프로젝트 JSON을 저장했어요: ${filename}`, 'success');
   }
@@ -1385,7 +1938,11 @@ export async function renderEditor(
       if (!selected) return;
       const ctxInfo = getElementContext(selected.id);
       if (!ctxInfo) return;
-      const ids = store.selectedIds.length ? [...store.selectedIds] : [selected.id];
+      const allIds = store.selectedIds.length ? [...store.selectedIds] : [selected.id];
+      const ids = allIds.filter(
+        (id) => ctxInfo.panel.elements.find((item) => item.id === id)?.locked !== true,
+      );
+      if (!ids.length) return;
       store.updateCoalesced(
         (p) => {
           let next = p;
@@ -1428,6 +1985,7 @@ export async function renderEditor(
     },
     copySelected: () => copySelected(),
     pasteCopied: () => pasteCopied(),
+    isReadOnly: () => readOnly,
   });
 
   const onBeforeUnload = (): void => {
@@ -1443,9 +2001,28 @@ export async function renderEditor(
     prepareComicPrint(store.project, { highContrast: ctx.getSettings().highContrast }),
   );
 
+  // ── 다른 탭에 잠금을 빼앗겼을 때 읽기 전용 ────────────────
+  function enterReadOnly(): void {
+    if (readOnly) return;
+    readOnly = true;
+    dom.shell.classList.add('is-readonly');
+    document.body.classList.add('editor-readonly');
+    dom.readonlyBanner.hidden = false;
+    for (const panel of [dom.toolsPanel, dom.canvasPanel, dom.elementsPanel, dom.inspectorPanel]) {
+      panel.inert = true;
+    }
+    undoBtn.disabled = true;
+    redoBtn.disabled = true;
+    renderGuide();
+    announce('다른 탭에서 편집 중이에요. 이 탭은 읽기 전용이에요.');
+  }
+  onStolenHandler = () => enterReadOnly();
+  const unregisterFlush = registerFlushSave(() => store.flushSave());
+
   // ── 첫 렌더 ───────────────────────────────────────────────
   updateSaveChip('saved');
   refreshAll();
+  updateHistoryButtons();
   document.title = `${store.project.title} · 만화 신문 편집국`;
 
   // 디버그·테스트용 최소 핸들(전역 오염 없이 DOM dataset으로만 노출)
@@ -1464,12 +2041,28 @@ export async function renderEditor(
       }
       detachPointer();
       detachKeyboard();
+      if (longPressTimer !== null) clearTimeout(longPressTimer);
+      closeContextMenu();
+      dom.canvasScroll.removeEventListener('dragover', onCanvasDragOver);
+      dom.canvasScroll.removeEventListener('dragleave', onCanvasDragLeave);
+      dom.canvasScroll.removeEventListener('drop', onCanvasDrop);
+      dom.canvasScroll.removeEventListener('touchstart', onCanvasTouchStart);
+      dom.canvasScroll.removeEventListener('touchmove', onCanvasTouchMove);
+      dom.canvasScroll.removeEventListener('touchend', onCanvasTouchEnd);
+      dom.canvasScroll.removeEventListener('touchcancel', onCanvasTouchEnd);
+      dom.canvasStage.removeEventListener('pointerdown', onLongPressDown, true);
+      dom.canvasStage.removeEventListener('pointermove', cancelLongPress, true);
+      dom.canvasStage.removeEventListener('pointerup', cancelLongPress, true);
+      dom.canvasStage.removeEventListener('pointercancel', cancelLongPress, true);
       window.removeEventListener('beforeunload', onBeforeUnload);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      unregisterFlush();
+      tabLock.release();
       ctx.setPrintProvider(null);
       store.onEvent = undefined;
       store.destroy();
       document.body.classList.remove('editor-open');
+      document.body.classList.remove('editor-readonly');
       document.title = '만화 신문 편집국';
     },
   };

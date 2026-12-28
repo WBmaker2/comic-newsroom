@@ -15,16 +15,19 @@ function clone<T>(value: T): T {
 }
 
 describe('내장 예시 뉴스 팩', () => {
-  it('12개 소식이 검증을 통과하고 모든 분야가 2개씩 있다', () => {
+  it('14개 소식이 검증을 통과하고 모든 분야가 2개 이상 있다', () => {
     const pack = getBuiltinPack();
     expect(pack.isExample).toBe(true);
-    expect(pack.items).toHaveLength(12);
+    expect(pack.items).toHaveLength(14);
     expect(pack.items.every((item) => item.isExample)).toBe(true);
     const counts = new Map<string, number>();
     for (const item of pack.items) counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
-    expect([...counts.values()].sort()).toEqual([2, 2, 2, 2, 2, 2]);
+    for (const c of counts.values()) expect(c).toBeGreaterThanOrEqual(2);
     expect(pack.items.some((item) => item.check.answer === 'fact')).toBe(true);
     expect(pack.items.some((item) => item.check.answer === 'opinion')).toBe(true);
+    expect(pack.items.some((item) => item.check.answer === 'inference')).toBe(true);
+    expect(pack.items.filter((item) => item.pairId).length).toBeGreaterThanOrEqual(4);
+    expect(pack.items.every((item) => (item.extraChecks?.length ?? 0) >= 1)).toBe(true);
   });
 
   it('원본 JSON도 내장 팩으로 검증된다', () => {
@@ -72,7 +75,7 @@ describe('내장 예시 뉴스 팩', () => {
   it('확인 퀴즈 정답 값과 해설 문장 수를 검사한다', () => {
     const badAnswer = clone(exampleRaw);
     badAnswer.items[0].check.answer = 'maybe';
-    expect(() => validateNewsPack(badAnswer)).toThrow(/fact 또는 opinion/);
+    expect(() => validateNewsPack(badAnswer)).toThrow(/fact, opinion, inference/);
 
     const oneSentence = clone(exampleRaw);
     oneSentence.items[0].check.explanation = '한 문장짜리 해설은 부족해요.';
@@ -84,7 +87,7 @@ describe('내장 예시 뉴스 팩', () => {
 
     const longStatement = clone(exampleRaw);
     longStatement.items[0].check.statement = '가'.repeat(71);
-    expect(() => validateNewsPack(longStatement)).toThrow(/확인 문장/);
+    expect(() => validateNewsPack(longStatement)).toThrow(/문장/);
   });
 
   it('예시 팩에 isExample:false 소식이나 팩이 있으면 거부한다', () => {

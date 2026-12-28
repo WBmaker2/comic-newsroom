@@ -29,6 +29,19 @@ async function geometryValue(page: Page, field: string): Promise<number> {
   return Number(await page.getByTestId(`geometry-${field}`).inputValue());
 }
 
+/** 내장 소식의 추가 확인 문항까지 이어서 답하고 만화로 가기 버튼이 보이게 한다. */
+async function finishQuizChecks(page: Page): Promise<void> {
+  for (let i = 0; i < 3; i += 1) {
+    const cont = page.getByTestId('quiz-continue');
+    if (!(await cont.isVisible().catch(() => false))) break;
+    await cont.click();
+    await expect(page.getByTestId('quiz-feedback')).toBeHidden();
+    await page.getByTestId('choice-fact').click();
+    await expect(page.getByTestId('quiz-feedback')).toBeVisible();
+  }
+  await expect(page.getByTestId('quiz-next')).toBeVisible();
+}
+
 async function waitSaved(page: Page): Promise<void> {
   await expect(page.getByTestId('save-chip')).toContainText('저장됨', { timeout: 8000 });
 }
@@ -52,10 +65,11 @@ test.describe('만화 신문 편집국 핵심 흐름', () => {
     await expect(page.locator('.today-card .badge--example')).toHaveText('예시 소식');
     await expect(page.locator('.today-card')).toContainText('실제 기사가 아닙니다');
     await expect(page.locator('.today-title')).not.toBeEmpty();
-    await expect(page.locator('.news-card')).toHaveCount(11); // 내장 12개 중 오늘의 소식 1개 제외
+    await expect(page.locator('.news-card')).toHaveCount(13); // 내장 14개 중 오늘의 소식 1개 제외
 
     await page.locator(TODAY_CTA).click();
-    await expect(page.getByRole('heading', { name: '사실일까, 의견일까?' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '사실일까, 의견일까, 추측일까?' })).toBeVisible();
+    await expect(page.getByTestId('choice-inference')).toBeVisible();
     await expect(page.getByTestId('quiz-statement')).not.toBeEmpty();
     await expect(page.locator('.source-panel')).toContainText('실제 기사가 아닙니다');
 
@@ -72,11 +86,12 @@ test.describe('만화 신문 편집국 핵심 흐름', () => {
     await expect(page.getByTestId('choice-opinion')).toBeEnabled();
     await page.getByTestId('choice-opinion').click();
     await expect(page.getByTestId('feedback-explanation')).toBeVisible();
+    await finishQuizChecks(page);
 
     await page.getByTestId('quiz-next').click();
     await expect(page).toHaveURL(/#\/template\//);
     await expect(page.getByTestId('template-start')).toBeVisible();
-    await expect(page.locator('.template-option')).toHaveCount(6);
+    await expect(page.locator('.template-option')).toHaveCount(9);
     await expect(page.locator('.template-input:checked')).toHaveValue('four-grid');
   });
 
@@ -234,7 +249,7 @@ test.describe('만화 신문 편집국 핵심 흐름', () => {
     const downloadPromise = page.waitForEvent('download');
     await page.getByTestId('png-save').click();
     const download = await downloadPromise;
-    expect(download.suggestedFilename()).toMatch(/^comic-news_\d{8}\.png$/);
+    expect(download.suggestedFilename()).toMatch(/^만화신문_.+_\d{8}\.png$/);
     const pngPath = test.info().outputPath('export.png');
     await download.saveAs(pngPath);
     const buffer = await readFile(pngPath);
@@ -460,7 +475,7 @@ test.describe('만화 신문 편집국 핵심 흐름', () => {
     await expect(page.locator('.comic-svg--edit .comic-element--bubble .block-text')).toContainText('키보드로도');
 
     // 미리보기까지 키보드로 이동
-    await tabUntilFocused(page, '[data-testid="preview-open"]', 180);
+    await tabUntilFocused(page, '[data-testid="preview-open"]', 280);
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('preview-frame').locator('svg.comic-svg--final')).toBeVisible();
     await expect(page.getByTestId('preview-frame')).toContainText('예시 소식');
@@ -695,7 +710,7 @@ test.describe('2차 개선 기능', () => {
     const cutDownloadPromise = page.waitForEvent('download');
     await page.getByTestId('export-cut-card').click();
     const cutDownload = await cutDownloadPromise;
-    expect(cutDownload.suggestedFilename()).toMatch(/^comic-newsroom-cut_\d{8}_1컷\.json$/);
+    expect(cutDownload.suggestedFilename()).toMatch(/^만화신문_.+_1컷\.json$/);
     const cutPath = test.info().outputPath('cut.json');
     await cutDownload.saveAs(cutPath);
     const cut = JSON.parse(await readFile(cutPath, 'utf8'));
@@ -752,5 +767,199 @@ test.describe('2차 개선 기능', () => {
     await expect(feedbackPrint).toHaveCount(1);
     await expect(feedbackPrint).toContainText('칭찬 한 가지');
     expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(3);
+  });
+
+  test('16. 수업 모드 체크리스트·근거 메모·잠금·숨기기·자기 점검·SVG·글 설명 저장', async ({ page }) => {
+    await page.goto('/');
+    await page.getByTestId('open-settings').click();
+    await page.locator('label[for="setting-simple-mode"]').click();
+    await expect(page.getByTestId('setting-simple-mode')).toBeChecked();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.modal')).toHaveCount(0);
+
+    await page.locator(TODAY_CTA).click();
+    await expect(page.getByTestId('choice-inference')).toBeVisible();
+    await expect(page.locator('.quiz-card .eyebrow')).toContainText('1/2문항');
+    await page.getByTestId('choice-fact').click();
+    await expect(page.getByTestId('quiz-continue')).toBeVisible();
+    await page.getByTestId('quiz-continue').click();
+    await expect(page.locator('.quiz-card .eyebrow')).toContainText('2/2문항');
+    await page.getByTestId('choice-fact').click();
+    await page.getByTestId('quiz-next').click();
+    await expect(page.getByTestId('template-more')).toBeVisible();
+    await page.getByTestId('template-more').locator('summary').click();
+    await expect(page.locator('.template-option')).toHaveCount(9);
+    await page.getByTestId('template-start').click();
+    await page.waitForURL(/#\/editor\//);
+    await waitEditorReady(page);
+
+    await expect(page.locator('.editor-shell')).toHaveClass(/is-simple-mode/);
+    await expect(page.locator('.tool-tabs .tool-tab')).toHaveCount(6);
+    await expect(page.locator('.editor-checklist-item')).toHaveCount(5);
+    await page.getByTestId('exit-simple-mode').click();
+    await expect(page.locator('.tool-tabs .tool-tab')).toHaveCount(8);
+
+    await addFromToolbar(page, 'figure', 'add-figure-stand');
+    await page.getByTestId('truth-opinion').click();
+    await page.getByTestId('evidence-input').fill('기사 2번째 줄');
+    await expect(page.locator('.comic-svg--edit .truth-badge[data-truth-tag="opinion"]')).toHaveCount(1);
+
+    await page.getByTestId('element-lock').click();
+    await expect(page.getByTestId('geometry-x')).toBeDisabled();
+    const lockedX = await geometryValue(page, 'x');
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => geometryValue(page, 'x')).toBe(lockedX);
+    await page.getByTestId('element-lock').click();
+    await expect(page.getByTestId('geometry-x')).toBeEnabled();
+
+    await page.getByTestId('element-hide').click();
+    await expect(page.locator('.comic-svg--edit .comic-element--figure')).toHaveCount(0);
+    await page.getByTestId('element-hide').click();
+    await expect(page.locator('.comic-svg--edit .comic-element--figure')).toHaveCount(1);
+
+    await page.getByTestId('preview-open').click();
+    const frame = page.getByTestId('preview-frame');
+    await expect(frame.locator('.source-strip')).toContainText('의견');
+    await expect(frame.locator('.source-strip')).toContainText('근거: 기사 2번째 줄');
+    await expect(page.locator('.self-check-section .self-check-list li')).toHaveCount(4);
+    await page.getByTestId('self-check-0').check();
+    await expect(page.locator('.self-check-note')).toContainText('1/4');
+    await page.getByTestId('preview-paper-a3').click();
+    await expect(page.getByTestId('preview-paper-a3')).toHaveAttribute('aria-pressed', 'true');
+
+    const svgDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('preview-svg').click();
+    const svgDownload = await svgDownloadPromise;
+    expect(svgDownload.suggestedFilename()).toMatch(/^만화신문_.+_\d{8}\.svg$/);
+
+    await page.getByTestId('preview-transcript').click();
+    await page.getByTestId('alt-text-input').fill('도서관 소식을 친구들이 반갑게 이야기하는 만화.');
+    await page.getByTestId('alt-text-save').click();
+    await expect(page.locator('.toast', { hasText: '만화 설명글을 저장했어요' })).toBeVisible();
+    const txtDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('transcript-download').click();
+    const txtDownload = await txtDownloadPromise;
+    expect(txtDownload.suggestedFilename()).toMatch(/_설명\.txt$/);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(frame).toBeHidden();
+  });
+
+  test('17. 작품 묶음·작품집 인쇄·발표 모드·수업안·역할 카드·수업 팩', async ({ page }) => {
+    await openNewProject(page);
+    await addFromToolbar(page, 'figure', 'add-figure-stand');
+    await waitSaved(page);
+    await openNewProject(page);
+    await addFromToolbar(page, 'figure', 'add-figure-laugh');
+    await waitSaved(page);
+    await page.getByTestId('editor-home').click();
+    await expect(page.locator('.project-card')).toHaveCount(2);
+
+    await page.getByTestId('open-collection').click();
+    await expect(page.locator('.collection-item')).toHaveCount(2);
+    const collectionDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('collection-export').click();
+    const collectionDownload = await collectionDownloadPromise;
+    expect(collectionDownload.suggestedFilename()).toMatch(/^우리반-작품묶음_\d{8}\.json$/);
+    const collectionPath = test.info().outputPath('collection.json');
+    await collectionDownload.saveAs(collectionPath);
+    const collection = JSON.parse(await readFile(collectionPath, 'utf8'));
+    expect(collection.format).toBe('comic-newsroom-collection');
+    expect(collection.projects).toHaveLength(2);
+
+    await page.evaluate(() => {
+      (window as unknown as { __printed: number; print: () => void }).__printed = 0;
+      (window as unknown as { print: () => void }).print = () => {
+        (window as unknown as { __printed: number }).__printed += 1;
+      };
+    });
+    await page.getByTestId('portfolio-layout-two').click();
+    await page.getByTestId('portfolio-class-title').fill('5학년 2반 만화 신문');
+    await page.getByTestId('portfolio-print').click();
+    // 표지 + 차례 + 작품 1쪽(2편) + 뒤표지 = 4쪽
+    await expect(page.locator('#print-root[data-print-kind="portfolio"] .print-page')).toHaveCount(4);
+    await expect(page.locator('#print-root[data-print-kind="portfolio"] .print-page').first()).toContainText('5학년 2반 만화 신문');
+    expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+
+    await page.getByTestId('open-presentation').click();
+    await expect(page.locator('[data-testid="presentation-overlay"]')).toBeVisible();
+    await expect(page.getByTestId('presentation-counter')).toHaveText('1 / 2');
+    await page.getByTestId('presentation-next').click();
+    await expect(page.getByTestId('presentation-counter')).toHaveText('2 / 2');
+    await page.getByTestId('presentation-timer-toggle').click();
+    await page.getByTestId('presentation-timer-reset').click();
+    await expect(page.getByTestId('presentation-timer')).toHaveText('01:00');
+    await page.getByTestId('presentation-close').click();
+    await expect(page.locator('[data-testid="presentation-overlay"]')).toHaveCount(0);
+
+    await page.goto('/#/classroom');
+    await expect(page.locator('.class-flow-list')).toBeVisible();
+    await page.getByTestId('lesson-plan-double').click();
+    await expect(page.locator('.class-hero h1')).toContainText('80분');
+    await page.getByTestId('print-lesson-plan').click();
+    await expect(page.locator('#print-root[data-print-kind="lesson-plan"] svg')).toHaveCount(1);
+    await page.getByTestId('print-role-cards').click();
+    await expect(page.locator('#print-root[data-print-kind="role-cards"] svg')).toContainText('기자');
+    const lessonDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('lesson-pack-export').click();
+    const lessonDownload = await lessonDownloadPromise;
+    expect(lessonDownload.suggestedFilename()).toMatch(/^만화수업팩_\d{8}\.json$/);
+    const lessonPath = test.info().outputPath('lesson.json');
+    await lessonDownload.saveAs(lessonPath);
+    const lesson = JSON.parse(await readFile(lessonPath, 'utf8'));
+    expect(lesson.format).toBe('comic-newsroom-lesson');
+    expect(lesson.rubric.length).toBeGreaterThan(0);
+    await page.getByTestId('lesson-pack-file').setInputFiles(lessonPath);
+    await page.getByTestId('confirm-ok').click();
+    await expect(page.locator('.toast', { hasText: '수업 팩' })).toBeVisible();
+  });
+
+  test('18. 내 소식 추가 문항·수정·복제·팩 정보 저장', async ({ page }) => {
+    await page.goto('/');
+    await page.getByTestId('open-custom-news').click();
+    await page.locator('#cn-title').fill('우리 반 텃밭에 새싹이 났어요');
+    await page.locator('#cn-summary-1').fill('지난주에 심은 상추 씨앗에서 작은 새싹이 돋아났어요.');
+    await page.locator('#cn-summary-2').fill('매일 아침 물을 주고 잎의 크기를 자로 쟀어요.');
+    await page.locator('#cn-summary-3').fill('텃밭을 가꾸는 일은 정말 보람찬 활동이에요.');
+    await page.locator('.copy-chip', { hasText: '3줄' }).click();
+    await page.locator('input[name="cn-answer"][value="opinion"]').check({ force: true });
+    await page.locator('#cn-explanation').fill('의견이에요. 보람찬 활동이라는 말은 사람마다 다르게 느끼는 가치 판단이에요. 새싹이 났다는 사실은 누구나 확인할 수 있어요.');
+    await page.getByTestId('cn-add-extra-check').click();
+    const extra = page.locator('.extra-check-item').first();
+    await extra.locator('input').fill('상추 씨앗에서 새싹이 돋아났어요.');
+    await extra.locator('select').selectOption('fact');
+    await extra.locator('textarea').fill('사실이에요. 상추 씨앗에서 새싹이 났다는 것은 직접 보거나 관찰 일지로 확인할 수 있어요.');
+    await page.locator('#cn-grade').selectOption('lower');
+    await page.locator('#cn-confirm').check({ force: true });
+    await page.getByTestId('save-custom-news').click();
+    await expect(page.locator('.custom-news-modal')).toHaveCount(0);
+
+    const localCards = page.locator('.news-card[data-origin="local"]');
+    await expect(localCards).toHaveCount(1);
+    await expect(localCards.first().locator('.badge--checks')).toHaveText('확인 2문항');
+    const id = await localCards.first().getAttribute('data-news-id');
+    expect(id).toBeTruthy();
+
+    await page.getByTestId(`edit-custom-news-${id}`).click();
+    await expect(page.locator('.modal-title')).toHaveText('내 소식 수정');
+    await expect(page.locator('.extra-check-item')).toHaveCount(1);
+    await expect(page.locator('#cn-confirm')).toBeChecked();
+    await page.locator('#cn-title').fill('우리 반 텃밭에 새싹이 났어요 (고침)');
+    await page.getByTestId('save-custom-news').click();
+    await expect(page.locator('.custom-news-modal')).toHaveCount(0);
+    await expect(localCards.first().locator('.news-card-title')).toHaveText('우리 반 텃밭에 새싹이 났어요 (고침)');
+
+    await page.getByTestId(`duplicate-custom-news-${id}`).click();
+    await expect(page.locator('.news-card[data-origin="local"]')).toHaveCount(2);
+    await expect(page.locator('.news-card[data-origin="local"]', { hasText: '고침) 복사' })).toHaveCount(1);
+
+    await page.getByTestId('open-custom-news').click();
+    await page.locator('.manage-summary').click();
+    await page.getByTestId('pack-title-input').fill('5학년 2반 소식 팩');
+    await page.getByTestId('pack-description-input').fill('2학기 학교 소식');
+    await page.getByTestId('pack-author-input').fill('담임 선생님');
+    await page.getByTestId('pack-created-input').fill('2026-12-29');
+    await page.getByTestId('pack-title-save').click();
+    await expect(page.locator('.toast', { hasText: '5학년 2반 소식 팩' })).toBeVisible();
   });
 });

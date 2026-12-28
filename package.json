@@ -1,7 +1,7 @@
 {
   "name": "comic-newsroom",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "짧은 소식을 3~6컷 만화로 다시 쓰는 오프라인 미디어 리터러시 창작 앱",
   "scripts": {
@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test --project=chromium",
+    "test:e2e:compat": "playwright test --project=firefox --project=webkit --grep @compat",
     "validate:news": "node scripts/validate-news.mjs"
   },
   "devDependencies": {

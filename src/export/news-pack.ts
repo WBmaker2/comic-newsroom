@@ -88,6 +88,9 @@ export function prepareImportedPack(pack: NewsPack, token = compactToken()): New
     title: cleanText(pack.title, NEWS_LIMITS.packTitle.max),
     isExample: pack.isExample,
     items,
+    ...(pack.description ? { description: pack.description } : {}),
+    ...(pack.author ? { author: pack.author } : {}),
+    ...(pack.createdAt ? { createdAt: pack.createdAt } : {}),
   };
 }
 

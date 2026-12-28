@@ -3,6 +3,7 @@ import type { ComicProject, NewsCategory, NewsItem, NewsPack } from '../domain/t
 import {
   flattenCatalog,
   deleteCustomNews,
+  duplicateCustomNews,
   getLocalPack,
   loadNewsCatalog,
   MAX_CUSTOM_NEWS,
@@ -21,6 +22,7 @@ import {
   pickDailyNews,
 } from '../domain/news';
 import { oldestProjectToEvict, sortProjectsByUpdatedAt } from '../domain/project';
+import { getTemplate } from '../domain/templates';
 import {
   MAX_PROJECT_JSON_BYTES,
   parseProjectImport,
@@ -42,6 +44,15 @@ import { deleteProjectSnapshots } from '../storage/snapshots';
 import { renderComicSvg } from '../render/comic-svg';
 import { openCustomNewsModal } from './custom-news';
 import { openExhibitionModal } from './exhibition';
+import { openCollectionModal } from './collection';
+import { openPresentationOverlay } from './presentation';
+import { openSettingsModal } from './settings';
+import {
+  getLastBackupAt,
+  getStorageEstimate,
+  requestPersistentStorage,
+  shouldRemindBackup,
+} from '../storage/safety';
 import { categoryBadge, createNewsCard, exampleBadge, sourceLine, summaryList } from './news-card';
 import { createSiteFooter, createSiteHeader } from './site-header';
 import { clearNode, el, formatUpdatedAt } from './dom';
@@ -208,8 +219,38 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
     'data-testid': 'project-file',
   }) as HTMLInputElement;
 
-  const openCustomModal = () => {
-    openCustomNewsModal({ onChanged: () => refreshData() });
+  const openCustomModal = (editItem?: NewsItem) => {
+    openCustomNewsModal({ onChanged: () => refreshData(), editItem });
+  };
+
+  const handleDuplicateCustom = async (item: NewsItem) => {
+    try {
+      const copy = await duplicateCustomNews(item.id);
+      await refreshData();
+      showToast(`“${copy.title}” 소식을 만들었어요.`, 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '소식을 복제하지 못했어요.', 'error');
+    }
+  };
+
+  const openCollection = () => {
+    openCollectionModal({
+      projects,
+      classTitle: ctx.getSettings().classTitle,
+      onChanged: () => refreshData(),
+    });
+  };
+
+  const openPresentation = () => {
+    if (!projects.length) {
+      showToast('발표할 작품이 아직 없어요. 만화를 먼저 완성해 주세요.', 'info');
+      return;
+    }
+    openPresentationOverlay({
+      projects,
+      classTitle: ctx.getSettings().classTitle,
+      highContrast: ctx.getSettings().highContrast,
+    });
   };
 
   const handleExportNewsPack = async () => {
@@ -346,7 +387,7 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
           type: 'button',
           class: 'btn btn--accent',
           'data-testid': 'open-custom-news',
-          on: { click: openCustomModal },
+          on: { click: () => openCustomModal() },
         },
         [icon('plus', 18), '내 소식 직접 넣기'],
       ),
@@ -376,7 +417,7 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
     el('div', { class: 'notice-bar' }, [
       icon('info', 18),
       el('p', {}, [
-        '내장된 12개 소식은 모두 가상의 예시이며 ',
+        `내장된 ${getBuiltinPack().items.length}개 소식은 모두 가상의 예시이며 `,
         el('strong', {}, '실제 기사가 아닙니다'),
         '. 내 소식과 가져온 팩은 이 기기에만 저장돼요.',
       ]),
@@ -400,6 +441,26 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
       ]),
       el('div', { class: 'recent-head' }, [
         recentMeta,
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn--outline',
+            'data-testid': 'open-presentation',
+            on: { click: openPresentation },
+          },
+          [icon('presentation', 18), '발표 모드'],
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn--outline',
+            'data-testid': 'open-collection',
+            on: { click: openCollection },
+          },
+          [icon('layers', 18), '작품 묶음·작품집'],
+        ),
         el(
           'button',
           {
@@ -510,7 +571,7 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
                 {
                   type: 'button',
                   class: 'btn btn--primary',
-                  on: { click: openCustomModal },
+                  on: { click: () => openCustomModal() },
                 },
                 [icon('plus', 18), '내 소식 직접 넣기'],
               )
@@ -526,6 +587,8 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
           origin: row.origin,
           packTitle: row.packTitle,
           onDelete: row.origin === 'local' ? () => void confirmDeleteCustom(row.item) : undefined,
+          onEdit: row.origin === 'local' ? () => openCustomModal(row.item) : undefined,
+          onDuplicate: row.origin === 'local' ? () => void handleDuplicateCustom(row.item) : undefined,
         }),
       );
     }
@@ -584,18 +647,7 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
           }) as SVGSVGElement,
         ],
       );
-      const templateLabel =
-        project.templateId === 'poster'
-          ? '1컷 포스터'
-          : project.templateId === 'three-row'
-            ? '3컷 가로'
-            : project.templateId === 'four-grid'
-              ? '4컷 2×2'
-              : project.templateId === 'six-grid'
-                ? '6컷 3×2'
-                : project.templateId === 'hero-two'
-                  ? '큰컷+작은컷'
-                  : '세로 4컷';
+      const templateLabel = getTemplate(project.templateId).label;
       recentGrid.appendChild(
         el(
           'article',
@@ -657,8 +709,54 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
     renderRecent();
   };
 
+  const backupBannerHost = el('div', { class: 'backup-reminder-host' });
+  const refreshBackupReminder = async () => {
+    clearNode(backupBannerHost);
+    try {
+      const [estimate, lastBackupAt] = await Promise.all([getStorageEstimate(), Promise.resolve(getLastBackupAt())]);
+      const oldest = projects.length
+        ? Math.min(...projects.map((project) => project.createdAt))
+        : null;
+      if (!shouldRemindBackup({
+        projectCount: projects.length,
+        oldestProjectCreatedAt: oldest,
+        lastBackupAt,
+        usageRatio: estimate.ratio,
+      })) return;
+      backupBannerHost.appendChild(
+        el('div', { class: 'notice-bar backup-reminder', role: 'status', 'data-testid': 'backup-reminder' }, [
+          icon('shield', 18),
+          el('p', {}, estimate.ratio >= 0.8
+            ? '저장 공간이 거의 찼어요. 사용하지 않는 작품을 정리하고 전체 백업을 받아 두세요.'
+            : '작품을 안전하게 보관할 때가 됐어요. 전체 백업 JSON을 한 번 받아 두면 기기를 바꿔도 이어서 만들 수 있어요.'),
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn--outline btn--sm',
+              'data-testid': 'backup-reminder-open',
+              on: {
+                click: () => openSettingsModal({
+                  getSettings: () => ctx.getSettings(),
+                  updateSettings: (patch) => ctx.updateSettings(patch),
+                  refreshView: () => ctx.refreshView(),
+                }),
+              },
+            },
+            '설정에서 백업하기',
+          ),
+        ]),
+      );
+    } catch {
+      // 저장 공간 정보를 읽지 못하면 알림을 띄우지 않는다.
+    }
+  };
+  void requestPersistentStorage();
+  void refreshBackupReminder();
+
   const main = el('main', { class: 'page home-page', id: 'main-content' }, [
     hero,
+    backupBannerHost,
     todaySection,
     newsSection,
     recentSection,

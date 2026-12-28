@@ -1,4 +1,4 @@
-/* 인쇄 전용 레이아웃: 화면에서는 숨기고, 인쇄할 때만 A4 세로 한 장으로 보여 준다. */
+/* 인쇄 전용 레이아웃: 화면에서는 숨기고, 인쇄할 때만 A4/A3 페이지로 보여 준다. */
 .print-root {
   display: none;
 }
@@ -6,6 +6,11 @@
 @media print {
   @page {
     size: A4 portrait;
+    margin: 0;
+  }
+
+  @page comic-a3 {
+    size: A3 portrait;
     margin: 0;
   }
 
@@ -41,6 +46,61 @@
   }
 
   #print-root > svg {
+    display: block !important;
+    width: 210mm !important;
+    height: 297mm !important;
+    max-width: none !important;
+    margin: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    pointer-events: none !important;
+  }
+
+  /* A3 인쇄: 같은 SVG를 A3 세로 한 장에 맞춘다. */
+  html[data-print-paper='a3'],
+  html[data-print-paper='a3'] body {
+    width: 297mm !important;
+    height: 420mm !important;
+  }
+  html[data-print-paper='a3'] #print-root {
+    page: comic-a3;
+    width: 297mm !important;
+    height: 420mm !important;
+  }
+  html[data-print-paper='a3'] #print-root > svg {
+    width: 297mm !important;
+    height: 420mm !important;
+  }
+
+  /* 여러 쪽 인쇄(작품집 등): 페이지마다 나눠 인쇄한다. */
+  html[data-print-multipage='true'],
+  html[data-print-multipage='true'] body {
+    width: 210mm !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  html[data-print-multipage='true'] #print-root[data-pages='multi'] {
+    width: 210mm !important;
+    height: auto !important;
+    overflow: visible !important;
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+  #print-root[data-pages='multi'] > .print-page {
+    display: block !important;
+    width: 210mm !important;
+    height: 297mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    break-after: page;
+    page-break-after: always;
+  }
+  #print-root[data-pages='multi'] > .print-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+  #print-root[data-pages='multi'] > .print-page > svg {
     display: block !important;
     width: 210mm !important;
     height: 297mm !important;

@@ -52,7 +52,7 @@ describe('뉴스 데이터 서비스', () => {
     const saved = await saveCustomNews(customItem('local-test-1'));
     expect(saved.title).toContain('텃밭');
     const catalog = await loadNewsCatalog();
-    expect(catalog.builtin).toHaveLength(12);
+    expect(catalog.builtin).toHaveLength(14);
     expect(catalog.local).toHaveLength(1);
     expect(catalog.local[0].id).toBe('local-test-1');
 
@@ -122,7 +122,7 @@ describe('뉴스 데이터 서비스', () => {
       items: [],
     } as unknown as NewsPack);
     const catalog = await loadNewsCatalog();
-    expect(catalog.builtin).toHaveLength(12);
+    expect(catalog.builtin).toHaveLength(14);
     expect(catalog.imported).toHaveLength(0);
     expect(catalog.local).toHaveLength(0);
     await deletePack('broken-pack');

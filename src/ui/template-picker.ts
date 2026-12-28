@@ -3,9 +3,11 @@ import type { TemplateId } from '../domain/types';
 import { findNewsItem } from '../app/data';
 import { navigate } from '../app/router';
 import {
-  TEMPLATES,
+  BASIC_TEMPLATES,
+  EXTRA_TEMPLATES,
   getTemplate,
   isTemplateId,
+  type ComicTemplate,
 } from '../domain/templates';
 import { oldestProjectToEvict, createProject, sortProjectsByUpdatedAt } from '../domain/project';
 import { deleteProject, listProjects, putProject } from '../storage/idb';
@@ -27,7 +29,7 @@ function buildTemplateView(
   const encodedId = encodeURIComponent(item.id);
   const header = createFlowHeader(3, `#/check/${encodedId}`, '확인 퀴즈');
 
-  let selectedId: TemplateId = 'four-grid';
+  let selectedId: TemplateId = ctx.getSettings().defaultTemplate;
   let submitting = false;
   const selectedLabel = el('p', { class: 'template-selected-label', 'aria-live': 'polite' }, '');
   const startBtn = el(
@@ -49,7 +51,7 @@ function buildTemplateView(
     startBtn.appendChild(icon('arrowRight', 20));
   };
 
-  const cards = TEMPLATES.map((template) => {
+  const buildCard = (template: ComicTemplate) => {
     const input = el('input', {
       type: 'radio',
       name: 'template',
@@ -70,6 +72,7 @@ function buildTemplateView(
             el('span', { class: 'template-topline' }, [
               el('span', { class: 'badge badge--template' }, `${template.count}컷`),
               template.id === 'four-grid' ? el('span', { class: 'badge badge--today' }, '기본 추천') : null,
+              template.isExtra ? el('span', { class: 'badge badge--extra' }, '추가') : null,
               el('span', { class: 'template-selected-mark' }, [icon('checkCircle', 16), '선택됨']),
             ]),
             el('span', { class: 'template-label' }, template.label),
@@ -79,12 +82,22 @@ function buildTemplateView(
         ]),
       ],
     );
-  });
+  };
+
+  const cards = BASIC_TEMPLATES.map(buildCard);
+  const extraCards = EXTRA_TEMPLATES.map(buildCard);
+  const extraDetails = el('details', { class: 'template-more', 'data-testid': 'template-more' }, [
+    el('summary', { class: 'template-more-summary' }, `추가 템플릿 보기 (${extraCards.length}종)`),
+    el('div', { class: 'template-grid template-grid--extra', role: 'radiogroup', 'aria-label': '추가 템플릿 고르기' }, extraCards),
+  ]);
 
   const form = el(
     'form',
     { id: 'template-form', class: 'template-form', novalidate: true },
-    [el('div', { class: 'template-grid', role: 'radiogroup', 'aria-label': '템플릿 고르기' }, cards)],
+    [
+      el('div', { class: 'template-grid', role: 'radiogroup', 'aria-label': '템플릿 고르기' }, cards),
+      extraDetails,
+    ],
   );
   form.addEventListener('change', (event) => {
     const target = event.target as HTMLInputElement;

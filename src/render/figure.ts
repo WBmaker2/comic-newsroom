@@ -1,5 +1,5 @@
 import type { FigureFace, FigurePose } from '../domain/types';
-import { INK, PAPER, BLUE, svgCircle, svgEl, svgLine, svgPath } from './svg';
+import { INK, PAPER, BLUE, svgCircle, svgEl, svgLine, svgPath, svgTextEl } from './svg';
 
 export interface LimbAngles {
   /** 몸통 아래쪽(0°)에서 바깥쪽으로 벌어진 각도. 90°면 수평, 180°면 위. */
@@ -73,6 +73,13 @@ export const FIGURE_POSES: Record<FigurePose, PoseSpec> = {
     rightArm: { upper: 66, lower: 40 },
     leftLeg: { upper: 50, lower: 45 },
     rightLeg: { upper: 28, lower: -22 },
+  },
+  wave: {
+    lean: 3,
+    leftArm: { upper: 12, lower: 6 },
+    rightArm: { upper: 152, lower: -28 },
+    leftLeg: { upper: 8, lower: 0 },
+    rightLeg: { upper: 8, lower: 0 },
   },
 };
 
@@ -177,6 +184,20 @@ function faceContent(face: FigureFace): SVGElement[] {
           stroke: INK,
           'stroke-width': 1.4,
           'stroke-linejoin': 'round',
+        }),
+      ];
+    case 'sleepy':
+      return [
+        curve(`M${cx - 10} ${cy - 1} Q${cx - 6} ${cy + 3} ${cx - 2.5} ${cy - 1}`, 2.5),
+        curve(`M${cx + 2.5} ${cy - 1} Q${cx + 6} ${cy + 3} ${cx + 10} ${cy - 1}`, 2.5),
+        svgCircle(cx, cy + 8.5, 2.4, { fill: 'none', stroke: INK, 'stroke-width': 2.2 }),
+        svgTextEl('Z', {
+          x: cx + 20,
+          y: cy - 9,
+          'font-family': 'sans-serif',
+          'font-size': 11,
+          'font-weight': 800,
+          fill: INK,
         }),
       ];
     case 'wink':

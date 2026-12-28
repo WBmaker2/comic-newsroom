@@ -4,7 +4,8 @@ import { getTemplate } from '../domain/templates';
 import { loadSettings } from '../storage/local';
 import { listProjects } from '../storage/idb';
 import { renderComicSvg } from '../render/comic-svg';
-import { categoryBadge, exampleBadge } from './news-card';
+import { categoryBadge, exampleBadge, gradeBadge } from './news-card';
+import { openPresentationOverlay, comparisonPrompts } from './presentation';
 import { clearNode, el } from './dom';
 import { icon } from './icons';
 import { openModal } from './modal';
@@ -46,6 +47,7 @@ export async function openExhibitionModal(initialAId?: string): Promise<void> {
   let bId = (projects.find((p) => p.id !== aId) ?? projects[1]).id;
 
   const previewGrid = el('div', { class: 'exhibition-grid' });
+  const promptList = el('ol');
   const selectA = el('select', { class: 'input', id: 'exhibition-a', 'data-testid': 'exhibition-a' }) as HTMLSelectElement;
   const selectB = el('select', { class: 'input', id: 'exhibition-b', 'data-testid': 'exhibition-b' }) as HTMLSelectElement;
   for (const project of projects) {
@@ -73,7 +75,11 @@ export async function openExhibitionModal(initialAId?: string): Promise<void> {
       el('div', { class: 'exhibition-canvas' }, [svg]),
       el('div', { class: 'exhibition-card-foot' }, [
         categoryBadge(project.newsItem.category),
+        gradeBadge(project.newsItem.gradeBand),
         exampleBadge(project.newsItem.isExample),
+        project.newsItem.perspectiveLabel
+          ? el('span', { class: 'badge badge--pair' }, project.newsItem.perspectiveLabel)
+          : null,
         project.newsItem.isExample
           ? el('span', { class: 'source-note source-note--example' }, '실제 기사가 아닙니다')
           : null,
@@ -85,9 +91,18 @@ export async function openExhibitionModal(initialAId?: string): Promise<void> {
   const renderPreviews = (): void => {
     selectA.value = aId;
     selectB.value = bId;
+    const projectA = findProject(aId);
+    const projectB = findProject(bId);
     clearNode(previewGrid);
-    previewGrid.appendChild(renderCard('A', findProject(aId)));
-    previewGrid.appendChild(renderCard('B', findProject(bId)));
+    previewGrid.appendChild(renderCard('A', projectA));
+    previewGrid.appendChild(renderCard('B', projectB));
+    const sharedPair =
+      projectA.newsItem.pairId && projectA.newsItem.pairId === projectB.newsItem.pairId;
+    const questions = sharedPair
+      ? [...comparisonPrompts([projectA, projectB]), ...COMPARE_QUESTIONS.slice(0, 2)]
+      : COMPARE_QUESTIONS;
+    clearNode(promptList);
+    for (const question of questions) promptList.appendChild(el('li', {}, question));
   };
 
   selectA.addEventListener('change', () => {
@@ -135,14 +150,30 @@ export async function openExhibitionModal(initialAId?: string): Promise<void> {
       previewGrid,
       el('div', { class: 'exhibition-prompt' }, [
         el('h3', {}, [icon('sparkles', 20), '이렇게 이야기해 보세요']),
-        el(
-          'ol',
-          {},
-          COMPARE_QUESTIONS.map((question) => el('li', {}, question)),
-        ),
+        promptList,
       ]),
     ]),
-    footer: el('button', { type: 'button', class: 'btn btn--primary', on: { click: () => handle.close() } }, '닫기'),
+    footer: [
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn--outline',
+          'data-testid': 'exhibition-present',
+          on: {
+            click: () => {
+              openPresentationOverlay({
+                projects: [findProject(aId), findProject(bId)],
+                highContrast,
+                classTitle: loadSettings().classTitle,
+              });
+            },
+          },
+        },
+        [icon('presentation', 18), '발표 모드로 크게 보기'],
+      ),
+      el('button', { type: 'button', class: 'btn btn--primary', on: { click: () => handle.close() } }, '닫기'),
+    ],
   });
 
   renderPreviews();

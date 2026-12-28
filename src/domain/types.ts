@@ -6,7 +6,20 @@ export type NewsCategory =
   | 'digital'
   | 'culture';
 
-export type CheckAnswer = 'fact' | 'opinion';
+export type CheckAnswer = 'fact' | 'opinion' | 'inference';
+
+export interface NewsCheck {
+  statement: string;
+  answer: CheckAnswer;
+  explanation: string;
+}
+
+export type GradeBand = 'lower' | 'upper';
+
+export interface GlossaryEntry {
+  term: string;
+  meaning: string;
+}
 
 export interface NewsItem {
   id: string;
@@ -15,11 +28,13 @@ export interface NewsItem {
   summary: [string, string, string];
   sourceLabel: string;
   isExample: boolean;
-  check: {
-    statement: string;
-    answer: CheckAnswer;
-    explanation: string;
-  };
+  check: NewsCheck;
+  /** 기사에 덧붙이는 선택적 추가 확인 문항(최대 2개). */
+  extraChecks?: NewsCheck[];
+  gradeBand?: GradeBand;
+  glossary?: GlossaryEntry[];
+  pairId?: string;
+  perspectiveLabel?: string;
 }
 
 export interface NewsPack {
@@ -28,6 +43,9 @@ export interface NewsPack {
   title: string;
   isExample: boolean;
   items: NewsItem[];
+  description?: string;
+  author?: string;
+  createdAt?: string;
 }
 
 export type BaseTone = 'white' | 'cream' | 'gray';
@@ -50,7 +68,8 @@ export type FigurePose =
   | 'angry'
   | 'point'
   | 'sit'
-  | 'run';
+  | 'run'
+  | 'wave';
 
 export type FigureFace =
   | 'neutral'
@@ -58,7 +77,8 @@ export type FigureFace =
   | 'surprised'
   | 'angry'
   | 'worried'
-  | 'wink';
+  | 'wink'
+  | 'sleepy';
 
 export type BubbleKind = 'speech' | 'thought' | 'shout';
 export type TailDirection = 'bl' | 'br' | 'tl' | 'tr';
@@ -75,7 +95,11 @@ export type PropKind =
   | 'clock'
   | 'plant'
   | 'umbrella'
-  | 'basketball';
+  | 'basketball'
+  | 'lunchtray'
+  | 'locker'
+  | 'tablet'
+  | 'microphone';
 
 export type EffectKind =
   | 'speed'
@@ -91,7 +115,7 @@ export type EffectKind =
 
 export type ElementType = 'figure' | 'bubble' | 'caption' | 'prop' | 'effect';
 
-export type TruthTag = 'fact' | 'imagination';
+export type TruthTag = 'fact' | 'opinion' | 'imagination';
 
 export interface ElementBase {
   id: string;
@@ -104,6 +128,10 @@ export interface ElementBase {
   z: number;
   flipX?: boolean;
   truthTag?: TruthTag;
+  /** 근거 메모(선택, 60자 이하) */
+  evidence?: string;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
 export interface FigureElement extends ElementBase {
@@ -159,6 +187,7 @@ export interface Panel {
   background: PanelBackground;
   elements: ComicElement[];
   truthTag?: TruthTag;
+  evidence?: string;
   storyboard?: PanelStoryboard;
 }
 
@@ -168,7 +197,10 @@ export type TemplateId =
   | 'six-grid'
   | 'hero-two'
   | 'four-col'
-  | 'poster';
+  | 'poster'
+  | 'four-row'
+  | 'two-col'
+  | 'title-two';
 
 export interface PanelSlot {
   x: number;
@@ -192,6 +224,8 @@ export interface ComicProject {
   templateId: TemplateId;
   panels: Panel[];
   masthead: Masthead;
+  /** 접근 가능한 만화 글 설명(선택). 비어 있으면 자동 설명을 쓴다. */
+  altText?: string;
   createdAt: number;
   updatedAt: number;
   version: 1;
@@ -212,6 +246,11 @@ export interface Settings {
   reducedMotion: boolean;
   lastProjectId: string | null;
   highContrast: boolean;
+  simpleMode: boolean;
+  descriptiveFileNames: boolean;
+  classTitle: string;
+  defaultTemplate: TemplateId;
+  lessonRubric: string[];
 }
 
 export type HandleId = 'nw' | 'ne' | 'sw' | 'se' | 'rotate';

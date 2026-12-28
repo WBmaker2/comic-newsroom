@@ -2,6 +2,7 @@ import type { ComicProject, ProjectSnapshot } from '../domain/types';
 import { validateComicProject } from '../domain/project';
 import { getTemplate } from '../domain/templates';
 import { getProjectSnapshots } from '../storage/snapshots';
+import { renderComicSvg } from '../render/comic-svg';
 import { clearNode, el } from './dom';
 import { icon } from './icons';
 import { openConfirm, openModal } from './modal';
@@ -13,6 +14,7 @@ export interface SnapshotsModalOptions {
   onSaveNow: () => Promise<void>;
   /** 검증된 스냅샷 프로젝트를 현재 작품에 적용한다. */
   onRestore: (snapshotProject: ComicProject) => void;
+  highContrast?: boolean;
 }
 
 function formatSnapshotTime(timestamp: number): string {
@@ -110,8 +112,22 @@ export function openSnapshotsModal(options: SnapshotsModalOptions): void {
         snapshot.updatedAt > snapshot.createdAt + 1000
           ? `${formatSnapshotTime(snapshot.createdAt)} 저장 · ${formatSnapshotTime(snapshot.updatedAt)} 갱신`
           : formatSnapshotTime(snapshot.createdAt);
+      let thumbSvg: SVGSVGElement | null = null;
+      try {
+        thumbSvg = renderComicSvg(validateComicProject(snapshot.project), {
+          mode: 'final',
+          idPrefix: `snap-${snapshot.id}-${index}`,
+          highContrast: options.highContrast === true,
+        }) as SVGSVGElement;
+      } catch {
+        thumbSvg = null;
+      }
       listHost.appendChild(
         el('article', { class: 'snapshot-item' }, [
+          thumbSvg
+            ? el('div', { class: 'snapshot-thumb', 'aria-hidden': 'true' }, [thumbSvg])
+            : null,
+          el('div', { class: 'snapshot-item-body' }, [
           el('div', { class: 'snapshot-item-head' }, [
             el('span', { class: 'snapshot-badge' }, index === 0 ? '가장 최근' : `이전 ${index}`),
             el('time', { datetime: new Date(snapshot.createdAt).toISOString() }, timeText),
@@ -129,6 +145,7 @@ export function openSnapshotsModal(options: SnapshotsModalOptions): void {
             },
             [icon('rotate', 16), '이 시점으로 복원'],
           ),
+          ]),
         ]),
       );
     });

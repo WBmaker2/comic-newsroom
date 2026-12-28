@@ -1,6 +1,6 @@
-import type { NewsItem } from '../domain/types';
+import type { GradeBand, NewsItem } from '../domain/types';
 import type { NewsOrigin } from '../app/data';
-import { CATEGORY_LABELS } from '../domain/labels';
+import { CATEGORY_LABELS, GRADE_BAND_LABELS } from '../domain/labels';
 import { el } from './dom';
 import { icon } from './icons';
 
@@ -10,6 +10,11 @@ export function categoryBadge(category: NewsItem['category']): HTMLElement {
     { class: 'badge badge--category', dataset: { category } },
     CATEGORY_LABELS[category],
   );
+}
+
+export function gradeBadge(grade?: GradeBand): HTMLElement | null {
+  if (!grade) return null;
+  return el('span', { class: 'badge badge--grade' }, GRADE_BAND_LABELS[grade]);
 }
 
 /** 예시 소식 배지. 예시가 아니면 직접 입력 배지를 보여 준다. */
@@ -50,18 +55,24 @@ export interface NewsCardOptions {
   origin: NewsOrigin;
   packTitle?: string;
   onDelete?: () => void;
+  onEdit?: () => void;
+  onDuplicate?: () => void;
 }
 
 /** 소식 목록 카드. 버튼은 모두 실제 링크/버튼이라 키보드로 쓸 수 있다. */
 export function createNewsCard(item: NewsItem, options: NewsCardOptions): HTMLElement {
+  const checkCount = 1 + (item.extraChecks?.length ?? 0);
   const badges = el('div', { class: 'news-card-badges' }, [
     categoryBadge(item.category),
+    gradeBadge(item.gradeBand),
     exampleBadge(item.isExample),
+    item.pairId ? el('span', { class: 'badge badge--pair' }, '두 시선 짝 기사') : null,
     options.origin === 'imported'
       ? el('span', { class: 'badge badge--pack' }, '가져온 팩')
       : options.origin === 'local'
         ? el('span', { class: 'badge badge--pack' }, '내 소식')
         : null,
+    el('span', { class: 'badge badge--checks' }, `확인 ${checkCount}문항`),
     options.onDelete
       ? el(
           'button',
@@ -83,6 +94,11 @@ export function createNewsCard(item: NewsItem, options: NewsCardOptions): HTMLEl
       : null,
   ]);
 
+  const metaParts: string[] = [];
+  if (item.perspectiveLabel) metaParts.push(`시선: ${item.perspectiveLabel}`);
+  if (options.origin === 'imported' && options.packTitle) metaParts.push(`가져온 팩: ${options.packTitle}`);
+  if (item.glossary?.length) metaParts.push(`낱말 풀이 ${item.glossary.length}개`);
+
   return el(
     'article',
     { class: 'news-card', dataset: { newsId: item.id, origin: options.origin, category: item.category } },
@@ -90,7 +106,7 @@ export function createNewsCard(item: NewsItem, options: NewsCardOptions): HTMLEl
       badges,
       el('h3', { class: 'news-card-title' }, item.title),
       summaryList(item),
-      sourceLine(item, options.origin === 'imported' && options.packTitle ? `가져온 팩: ${options.packTitle}` : undefined),
+      sourceLine(item, metaParts.length ? metaParts.join(' · ') : undefined),
       el('div', { class: 'news-card-actions' }, [
         el(
           'a',
@@ -102,6 +118,42 @@ export function createNewsCard(item: NewsItem, options: NewsCardOptions): HTMLEl
           },
           ['이 소식으로 만들기', icon('arrowRight', 18)],
         ),
+        options.onEdit
+          ? el(
+              'button',
+              {
+                type: 'button',
+                class: 'btn btn--outline btn--sm',
+                'aria-label': `${item.title} 소식 수정`,
+                'data-testid': `edit-custom-news-${item.id}`,
+                on: {
+                  click: (event) => {
+                    event.stopPropagation();
+                    options.onEdit?.();
+                  },
+                },
+              },
+              [icon('settings', 16), '수정'],
+            )
+          : null,
+        options.onDuplicate
+          ? el(
+              'button',
+              {
+                type: 'button',
+                class: 'btn btn--outline btn--sm',
+                'aria-label': `${item.title} 소식 복제`,
+                'data-testid': `duplicate-custom-news-${item.id}`,
+                on: {
+                  click: (event) => {
+                    event.stopPropagation();
+                    options.onDuplicate?.();
+                  },
+                },
+              },
+              [icon('copy', 16), '복제'],
+            )
+          : null,
       ]),
     ],
   );

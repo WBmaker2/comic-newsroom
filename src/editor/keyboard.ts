@@ -16,6 +16,7 @@ export interface EditorKeyboardCallbacks {
   selectAllInPanel(): void;
   copySelected(): void;
   pasteCopied(): void;
+  isReadOnly?(): boolean;
 }
 
 /**
@@ -26,6 +27,7 @@ export function attachEditorKeyboard(callbacks: EditorKeyboardCallbacks): () => 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.defaultPrevented) return;
     if (hasOpenModal()) return;
+    if (callbacks.isReadOnly?.()) return;
     if (isEditableTarget(event.target)) return;
 
     const mod = event.metaKey || event.ctrlKey;

@@ -1,5 +1,7 @@
 import type {
   BaseTone,
+  CheckAnswer,
+  GradeBand,
   BubbleKind,
   EffectKind,
   FigureFace,
@@ -38,6 +40,7 @@ export const POSE_LABELS: Record<FigurePose, string> = {
   point: '가리키기',
   sit: '앉기',
   run: '달리기',
+  wave: '손 흔들기',
 };
 
 export const FACE_LABELS: Record<FigureFace, string> = {
@@ -47,6 +50,7 @@ export const FACE_LABELS: Record<FigureFace, string> = {
   angry: '화남',
   worried: '걱정',
   wink: '윙크',
+  sleepy: '졸림',
 };
 
 export const POSE_ORDER: FigurePose[] = [
@@ -58,6 +62,7 @@ export const POSE_ORDER: FigurePose[] = [
   'point',
   'sit',
   'run',
+  'wave',
 ];
 
 export const FACE_ORDER: FigureFace[] = [
@@ -67,6 +72,7 @@ export const FACE_ORDER: FigureFace[] = [
   'angry',
   'worried',
   'wink',
+  'sleepy',
 ];
 
 export const BUBBLE_KIND_LABELS: Record<BubbleKind, string> = {
@@ -99,6 +105,10 @@ export const PROP_LABELS: Record<PropKind, string> = {
   plant: '화분',
   umbrella: '우산',
   basketball: '농구공',
+  lunchtray: '급식판',
+  locker: '사물함',
+  tablet: '태블릿',
+  microphone: '방송 마이크',
 };
 
 export const PROP_ORDER: PropKind[] = [
@@ -114,6 +124,10 @@ export const PROP_ORDER: PropKind[] = [
   'plant',
   'umbrella',
   'basketball',
+  'lunchtray',
+  'locker',
+  'tablet',
+  'microphone',
 ];
 
 export const EFFECT_LABELS: Record<EffectKind, string> = {
@@ -213,14 +227,27 @@ export const BACKGROUND_OPTIONS: BackgroundOption[] = [
   },
 ];
 
-export const CHECK_ANSWER_LABELS = {
+export const CHECK_ANSWER_LABELS: Record<CheckAnswer, string> = {
   fact: '사실',
   opinion: '의견',
-} as const;
+  inference: '추측',
+};
+
+export const CHECK_ANSWER_HINTS: Record<CheckAnswer, string> = {
+  fact: '확인할 수 있는 일·수치·날짜',
+  opinion: '가치 판단·느낌·평가',
+  inference: '근거는 있지만 확인되지 않은 짐작',
+};
+
+export const GRADE_BAND_LABELS: Record<GradeBand, string> = {
+  lower: '3~4학년',
+  upper: '5~6학년',
+};
 
 export const TRUTH_TAG_LABELS = {
   fact: '사실',
+  opinion: '의견',
   imagination: '상상',
 } as const;
 
-export const TRUTH_TAG_ORDER: Array<'fact' | 'imagination'> = ['fact', 'imagination'];
+export const TRUTH_TAG_ORDER: Array<'fact' | 'opinion' | 'imagination'> = ['fact', 'opinion', 'imagination'];

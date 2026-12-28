@@ -1,6 +1,7 @@
 import type { ComicProject } from '../domain/types';
 import { ValidationError } from '../domain/news';
 import { cloneProject, newId, validateComicProject } from '../domain/project';
+import { projectJsonFilename } from './file-names';
 
 export const PROJECT_JSON_FORMAT = 'comic-newsroom';
 export const PROJECT_JSON_VERSION = 1;
@@ -96,9 +97,6 @@ export function prepareImportedProject(
   };
 }
 
-export function projectExportFilename(project: ComicProject): string {
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(project.masthead.dateLabel)
-    ? project.masthead.dateLabel.replace(/-/g, '')
-    : new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  return `comic-newsroom-project_${date}.json`;
+export function projectExportFilename(project: ComicProject, descriptive = true): string {
+  return projectJsonFilename(project, { descriptive });
 }

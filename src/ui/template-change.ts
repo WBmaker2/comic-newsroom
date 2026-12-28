@@ -100,6 +100,7 @@ export function openTemplateChangeModal(
         el('span', { class: 'template-body' }, [
           el('span', { class: 'template-topline' }, [
             el('span', { class: 'badge badge--template' }, `${template.count}컷`),
+            template.isExtra ? el('span', { class: 'badge badge--extra' }, '추가') : null,
             el('span', { class: 'template-selected-mark' }, [icon('checkCircle', 16), '선택됨']),
           ]),
           el('span', { class: 'template-label' }, template.label),

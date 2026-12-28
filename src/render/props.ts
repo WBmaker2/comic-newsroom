@@ -273,6 +273,57 @@ function propBasketball(): SVGElement[] {
   ];
 }
 
+function propLunchtray(): SVGElement[] {
+  return [
+    rect(10, 28, 80, 48, { rx: 7, fill: CREAM }),
+    svgPath('M38 28 L38 76 M64 28 L64 52 M64 52 L90 52', { fill: 'none', stroke: INK, 'stroke-width': 2.8 }),
+    svgCircle(24, 52, 10, { fill: '#f3c98b', stroke: INK, 'stroke-width': 2.2 }),
+    svgPath('M7 20 Q14 12 22 17 Q30 10 38 19 Q29 25 21 22 Q14 26 7 20 Z', { fill: GREEN, stroke: INK, 'stroke-width': 2.2 }),
+    svgCircle(77, 40, 9, { fill: RED, stroke: INK, 'stroke-width': 2.2 }),
+    svgPath('M77 31 Q82 36 80 42', { fill: 'none', stroke: PAPER, 'stroke-width': 2, 'stroke-linecap': 'round', opacity: 0.7 }),
+    svgPath('M52 64 Q57 60 62 64', { fill: 'none', stroke: INK, 'stroke-width': 2.4, 'stroke-linecap': 'round' }),
+  ];
+}
+
+function propLocker(): SVGElement[] {
+  return [
+    rect(26, 12, 48, 78, { rx: 4, fill: BLUE }),
+    svgRect(30, 16, 19, 32, { fill: PAPER, stroke: INK, 'stroke-width': 2.4 }),
+    svgRect(51, 16, 19, 32, { fill: PAPER, stroke: INK, 'stroke-width': 2.4 }),
+    svgRect(30, 52, 19, 34, { fill: PAPER, stroke: INK, 'stroke-width': 2.4 }),
+    svgRect(51, 52, 19, 34, { fill: PAPER, stroke: INK, 'stroke-width': 2.4 }),
+    svgLine(44, 39, 44, 50, { stroke: INK, 'stroke-width': 3.2, 'stroke-linecap': 'round' }),
+    svgLine(56, 39, 56, 50, { stroke: INK, 'stroke-width': 3.2, 'stroke-linecap': 'round' }),
+    svgLine(44, 76, 44, 83, { stroke: INK, 'stroke-width': 3.2, 'stroke-linecap': 'round' }),
+    svgLine(56, 76, 56, 83, { stroke: INK, 'stroke-width': 3.2, 'stroke-linecap': 'round' }),
+    svgLine(36, 23, 43, 23, { stroke: INK, 'stroke-width': 2, 'stroke-linecap': 'round', opacity: 0.5 }),
+    svgLine(36, 59, 43, 59, { stroke: INK, 'stroke-width': 2, 'stroke-linecap': 'round', opacity: 0.5 }),
+  ];
+}
+
+function propTablet(): SVGElement[] {
+  return [
+    rect(16, 22, 68, 56, { rx: 7, fill: INK }),
+    svgRect(22, 28, 56, 40, { rx: 2.5, fill: SKY, stroke: INK, 'stroke-width': 2 }),
+    svgCircle(50, 73, 2.2, { fill: PAPER }),
+    svgPath('M29 38 L41 38 M29 46 L52 46 M29 54 L46 54', { fill: 'none', stroke: PAPER, 'stroke-width': 2.8, 'stroke-linecap': 'round' }),
+    svgPath('M16 32 Q10 36 12 44', { fill: 'none', stroke: ORANGE, 'stroke-width': 3, 'stroke-linecap': 'round' }),
+    svgPath('M84 32 Q90 36 88 44', { fill: 'none', stroke: ORANGE, 'stroke-width': 3, 'stroke-linecap': 'round' }),
+  ];
+}
+
+function propMicrophone(): SVGElement[] {
+  return [
+    svgCircle(50, 30, 16, { fill: GRAY, stroke: INK, 'stroke-width': S }),
+    svgPath('M38 24 Q50 30 62 24 M36 32 Q50 38 64 32 M38 40 Q50 44 62 40', { fill: 'none', stroke: INK, 'stroke-width': 2.2, 'stroke-linecap': 'round' }),
+    rect(45, 46, 10, 34, { rx: 4, fill: INK }),
+    svgRect(50, 46, 5, 34, { fill: TEAL, opacity: 0.7 }),
+    svgPath('M28 84 Q50 72 72 84', { fill: 'none', stroke: INK, 'stroke-width': 3.4, 'stroke-linecap': 'round' }),
+    svgLine(50, 78, 50, 90, { stroke: INK, 'stroke-width': 3.4, 'stroke-linecap': 'round' }),
+    svgPath('M20 24 Q16 30 20 36 M80 24 Q84 30 80 36', { fill: 'none', stroke: ORANGE, 'stroke-width': 2.8, 'stroke-linecap': 'round' }),
+  ];
+}
+
 export function renderPropInto(kind: PropKind): SVGGElement {
   let children: SVGElement[];
   switch (kind) {
@@ -308,6 +359,18 @@ export function renderPropInto(kind: PropKind): SVGGElement {
       break;
     case 'basketball':
       children = propBasketball();
+      break;
+    case 'lunchtray':
+      children = propLunchtray();
+      break;
+    case 'locker':
+      children = propLocker();
+      break;
+    case 'tablet':
+      children = propTablet();
+      break;
+    case 'microphone':
+      children = propMicrophone();
       break;
     case 'tree':
     default:

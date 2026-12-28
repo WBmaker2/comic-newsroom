@@ -8,6 +8,8 @@ export interface ComicTemplate {
   recommendedUse: string;
   description: string;
   slots: PanelSlot[];
+  /** 기본 6종 뒤 ‘추가 템플릿 보기’에 묶어 보여 준다. */
+  isExtra?: boolean;
 }
 
 function buildSlots(id: TemplateId): PanelSlot[] {
@@ -76,6 +78,34 @@ function buildSlots(id: TemplateId): PanelSlot[] {
     }
     case 'poster':
       return [{ x, y, w, h }];
+    case 'four-row': {
+      const cellH = (h - g * 3) / 4;
+      return [0, 1, 2, 3].map((row) => ({
+        x,
+        y: y + row * (cellH + g),
+        w,
+        h: cellH,
+      }));
+    }
+    case 'two-col': {
+      const cellW = (w - g) / 2;
+      return [0, 1].map((col) => ({
+        x: x + col * (cellW + g),
+        y,
+        w: cellW,
+        h,
+      }));
+    }
+    case 'title-two': {
+      const topH = 52;
+      const bottomH = h - g - topH;
+      const cellW = (w - g) / 2;
+      return [
+        { x, y, w, h: topH },
+        { x, y: y + topH + g, w: cellW, h: bottomH },
+        { x: x + cellW + g, y: y + topH + g, w: cellW, h: bottomH },
+      ];
+    }
     default:
       return [];
   }
@@ -130,7 +160,37 @@ export const TEMPLATES: ComicTemplate[] = [
     description: '페이지 전체를 한 장면으로 크게 써요.',
     slots: buildSlots('poster'),
   },
+  {
+    id: 'four-row',
+    label: '4컷 세로 흐름',
+    count: 4,
+    recommendedUse: '위에서 아래로 차례차례 이어지는 짧은 이야기',
+    description: '가로로 긴 칸 네 개를 위에서 아래로 쌓아요.',
+    slots: buildSlots('four-row'),
+    isExtra: true,
+  },
+  {
+    id: 'two-col',
+    label: '2컷 나란히',
+    count: 2,
+    recommendedUse: '앞뒤 상황이나 두 사람의 시선을 비교할 때',
+    description: '세로로 긴 칸 두 개를 나란히 놓아요.',
+    slots: buildSlots('two-col'),
+    isExtra: true,
+  },
+  {
+    id: 'title-two',
+    label: '제목 + 2단',
+    count: 3,
+    recommendedUse: '제목처럼 큰 첫 장면과 아래 두 장면',
+    description: '위쪽 넓은 칸 하나와 아래 두 칸으로 구성해요.',
+    slots: buildSlots('title-two'),
+    isExtra: true,
+  },
 ];
+
+export const BASIC_TEMPLATES: ComicTemplate[] = TEMPLATES.filter((t) => !t.isExtra);
+export const EXTRA_TEMPLATES: ComicTemplate[] = TEMPLATES.filter((t) => t.isExtra === true);
 
 const TEMPLATE_IDS: TemplateId[] = [
   'three-row',
@@ -139,6 +199,9 @@ const TEMPLATE_IDS: TemplateId[] = [
   'hero-two',
   'four-col',
   'poster',
+  'four-row',
+  'two-col',
+  'title-two',
 ];
 
 export function isTemplateId(value: unknown): value is TemplateId {

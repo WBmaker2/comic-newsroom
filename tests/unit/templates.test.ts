@@ -23,6 +23,9 @@ const expectedCounts: Record<TemplateId, number> = {
   'hero-two': 2,
   'four-col': 4,
   poster: 1,
+  'four-row': 4,
+  'two-col': 2,
+  'title-two': 3,
 };
 
 function overlapArea(
@@ -34,7 +37,7 @@ function overlapArea(
   return dx > 0.0001 && dy > 0.0001 ? dx * dy : 0;
 }
 
-describe('템플릿 6종', () => {
+describe('템플릿 9종', () => {
   it('페이지 상수는 A4 비율과 머리말·출처 띠를 지킨다', () => {
     expect(USABLE_BOX).toEqual({ x: 10, y: 44, w: 190, h: 231 });
     expect(USABLE_Y).toBe(44);
@@ -44,9 +47,9 @@ describe('템플릿 6종', () => {
     expect(FOOTER_Y).toBe(275);
   });
 
-  it('템플릿은 6개이고 ID가 유일하다', () => {
-    expect(TEMPLATES).toHaveLength(6);
-    expect(new Set(TEMPLATES.map((t) => t.id)).size).toBe(6);
+  it('템플릿은 9개이고 ID가 유일하다', () => {
+    expect(TEMPLATES).toHaveLength(9);
+    expect(new Set(TEMPLATES.map((t) => t.id)).size).toBe(9);
     expect(isTemplateId('four-grid')).toBe(true);
     expect(isTemplateId('blank')).toBe(false);
     expect(() => getTemplate('blank' as TemplateId)).toThrow();

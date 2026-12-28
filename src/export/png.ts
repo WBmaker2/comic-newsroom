@@ -2,6 +2,7 @@ import type { ComicProject } from '../domain/types';
 import { formatLocalDateLabel } from '../domain/news';
 import { serializeComicSvg } from '../render/comic-svg';
 import { downloadBlob } from './download';
+import { projectFileStem, projectSvgFilename } from './file-names';
 
 export const PNG_WIDTH = 1240;
 export const PNG_HEIGHT = 1754;
@@ -13,7 +14,8 @@ export const PNG_SIZES: Record<PngResolution, { width: number; height: number }>
   300: { width: PNG_300_WIDTH, height: PNG_300_HEIGHT },
 };
 
-export function pngFilename(project: ComicProject): string {
+export function pngFilename(project: ComicProject, descriptive = true): string {
+  if (descriptive) return `${projectFileStem(project)}.png`;
   const label = /^\d{4}-\d{2}-\d{2}$/.test(project.masthead.dateLabel)
     ? project.masthead.dateLabel
     : formatLocalDateLabel();
@@ -68,12 +70,24 @@ export async function renderProjectPngBlob(
 
 export async function downloadProjectPng(
   project: ComicProject,
-  options: { resolution?: PngResolution } = {},
+  options: { resolution?: PngResolution; descriptive?: boolean } = {},
 ): Promise<{ filename: string; blob: Blob; resolution: PngResolution }> {
   const resolution: PngResolution = options.resolution === 300 ? 300 : 150;
   const size = PNG_SIZES[resolution];
   const blob = await renderProjectPngBlob(project, size.width, size.height);
-  const filename = pngFilename(project);
+  const filename = pngFilename(project, options.descriptive !== false);
   downloadBlob(filename, blob);
   return { filename, blob, resolution };
+}
+
+/** 벡터 편집·확대 인쇄용 SVG 파일을 내려받는다. */
+export function downloadProjectSvg(
+  project: ComicProject,
+  options: { descriptive?: boolean } = {},
+): { filename: string; blob: Blob } {
+  const svgString = serializeComicSvg(project, { width: PNG_WIDTH, height: PNG_HEIGHT });
+  const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+  const filename = projectSvgFilename(project, { descriptive: options.descriptive !== false });
+  downloadBlob(filename, blob);
+  return { filename, blob };
 }

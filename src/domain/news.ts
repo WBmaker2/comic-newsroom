@@ -1,4 +1,4 @@
-import type { CheckAnswer, NewsCategory, NewsItem, NewsPack } from './types';
+import type { GlossaryEntry, GradeBand, NewsCategory, NewsCheck, NewsItem, NewsPack } from './types';
 import { CATEGORY_ORDER } from './labels';
 import exampleNewsRaw from '../data/example-news.json';
 
@@ -16,8 +16,15 @@ export const NEWS_LIMITS = {
   statement: { min: 4, max: 70 },
   explanation: { min: 10, max: 180, sentencesMin: 2, sentencesMax: 3 },
   packTitle: { min: 1, max: 60 },
+  packDescription: { max: 120 },
+  packAuthor: { max: 30 },
   packItemsMax: 30,
-  builtinItems: 12,
+  builtinItems: 14,
+  extraChecksMax: 2,
+  glossaryMax: 6,
+  glossaryTerm: { min: 1, max: 20 },
+  glossaryMeaning: { min: 4, max: 60 },
+  perspectiveLabel: { max: 24 },
 } as const;
 
 const PERSONAL_PATTERN = /@|01[0-9]-?\d{3,4}-?\d{4}|\d{6}-?[1-4]\d{6}/;
@@ -62,13 +69,21 @@ export function containsPersonalPattern(text: string): boolean {
 }
 
 export function newsItemTexts(item: NewsItem): string[] {
-  return [
+  const texts = [
     item.title,
     ...item.summary,
     item.sourceLabel,
     item.check.statement,
     item.check.explanation,
   ];
+  for (const extra of item.extraChecks ?? []) {
+    texts.push(extra.statement, extra.explanation);
+  }
+  for (const entry of item.glossary ?? []) {
+    texts.push(entry.term, entry.meaning);
+  }
+  if (item.perspectiveLabel) texts.push(item.perspectiveLabel);
+  return texts;
 }
 
 export function assertNoPersonalInfoFields(texts: string[]): void {
@@ -120,6 +135,47 @@ export interface ValidateNewsItemOptions {
   isBuiltin?: boolean;
 }
 
+function validateNewsCheck(raw: unknown, label: string): NewsCheck {
+  if (!isRecord(raw)) fail(`${label}가 없어요.`);
+  const statement = readText(raw.statement, `${label}의 문장`, NEWS_LIMITS.statement.min, NEWS_LIMITS.statement.max);
+  const answer = raw.answer;
+  if (answer !== 'fact' && answer !== 'opinion' && answer !== 'inference') {
+    fail(`${label}의 정답은 fact, opinion, inference 중 하나여야 해요.`);
+  }
+  const explanation = readText(
+    raw.explanation,
+    `${label}의 해설`,
+    NEWS_LIMITS.explanation.min,
+    NEWS_LIMITS.explanation.max,
+  );
+  const sentences = countSentences(explanation);
+  if (
+    sentences < NEWS_LIMITS.explanation.sentencesMin ||
+    sentences > NEWS_LIMITS.explanation.sentencesMax
+  ) {
+    fail(`${label}의 해설은 2~3문장으로 적어 주세요.`);
+  }
+  return { statement, answer, explanation };
+}
+
+function readOptionalClean(
+  raw: unknown,
+  label: string,
+  min: number,
+  max: number,
+): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string') fail(`${label}은(는) 문자열이어야 해요.`);
+  const cleaned = cleanText(raw, max + 1);
+  const len = codePointLength(cleaned);
+  if (len === 0) return undefined;
+  if (len < min || len > max) fail(`${label}은(는) ${min}~${max}자로 적어 주세요.`);
+  if (containsPersonalPattern(cleaned)) {
+    fail(`${label}에 연락처나 이메일처럼 개인정보로 보이는 내용이 있어요.`);
+  }
+  return cleaned;
+}
+
 export function validateNewsItem(
   raw: unknown,
   opts: ValidateNewsItemOptions = {},
@@ -165,44 +221,86 @@ export function validateNewsItem(
     fail(`내장 예시 팩의 소식 "${id}"은(는) 예시 소식이어야 해요.`);
   }
 
-  if (!isRecord(raw.check)) fail(`소식 "${id}"의 확인 퀴즈가 없어요.`);
-  const statement = readText(
-    raw.check.statement,
-    `소식 "${id}"의 확인 문장`,
-    NEWS_LIMITS.statement.min,
-    NEWS_LIMITS.statement.max,
-  );
-  const answer = raw.check.answer;
-  if (answer !== 'fact' && answer !== 'opinion') {
-    fail(`소식 "${id}"의 확인 퀴즈 정답은 fact 또는 opinion이어야 해요.`);
-  }
-  const explanation = readText(
-    raw.check.explanation,
-    `소식 "${id}"의 퀴즈 해설`,
-    NEWS_LIMITS.explanation.min,
-    NEWS_LIMITS.explanation.max,
-  );
-  const sentences = countSentences(explanation);
-  if (
-    sentences < NEWS_LIMITS.explanation.sentencesMin ||
-    sentences > NEWS_LIMITS.explanation.sentencesMax
-  ) {
-    fail(`소식 "${id}"의 퀴즈 해설은 2~3문장으로 적어 주세요.`);
+  const check = validateNewsCheck(raw.check, `소식 "${id}"의 확인 퀴즈`);
+
+  let extraChecks: NewsCheck[] | undefined;
+  if (raw.extraChecks !== undefined && raw.extraChecks !== null) {
+    if (!Array.isArray(raw.extraChecks)) {
+      fail(`소식 "${id}"의 추가 확인 문항은 목록이어야 해요.`);
+    }
+    if (raw.extraChecks.length > NEWS_LIMITS.extraChecksMax) {
+      fail(`소식 "${id}"의 추가 확인 문항은 ${NEWS_LIMITS.extraChecksMax}개까지 넣을 수 있어요.`);
+    }
+    extraChecks = raw.extraChecks.map((item, index) =>
+      validateNewsCheck(item, `소식 "${id}"의 추가 확인 문항 ${index + 1}`),
+    );
   }
 
-  return {
+  let gradeBand: GradeBand | undefined;
+  if (raw.gradeBand !== undefined && raw.gradeBand !== null) {
+    if (raw.gradeBand !== 'lower' && raw.gradeBand !== 'upper') {
+      fail(`소식 "${id}"의 학년 구분은 lower 또는 upper여야 해요.`);
+    }
+    gradeBand = raw.gradeBand;
+  }
+
+  let glossary: GlossaryEntry[] | undefined;
+  if (raw.glossary !== undefined && raw.glossary !== null) {
+    if (!Array.isArray(raw.glossary)) fail(`소식 "${id}"의 낱말 풀이는 목록이어야 해요.`);
+    if (raw.glossary.length > NEWS_LIMITS.glossaryMax) {
+      fail(`소식 "${id}"의 낱말 풀이는 ${NEWS_LIMITS.glossaryMax}개까지 넣을 수 있어요.`);
+    }
+    glossary = raw.glossary.map((entry, index) => {
+      if (!isRecord(entry)) fail(`소식 "${id}"의 낱말 풀이 ${index + 1} 형식이 올바르지 않아요.`);
+      const term = readText(
+        entry.term,
+        `소식 "${id}"의 낱말 ${index + 1}`,
+        NEWS_LIMITS.glossaryTerm.min,
+        NEWS_LIMITS.glossaryTerm.max,
+      );
+      const meaning = readText(
+        entry.meaning,
+        `소식 "${id}"의 낱말 풀이 ${index + 1}`,
+        NEWS_LIMITS.glossaryMeaning.min,
+        NEWS_LIMITS.glossaryMeaning.max,
+      );
+      if (containsPersonalPattern(`${term} ${meaning}`)) {
+        fail(`소식 "${id}"의 낱말 풀이에 개인정보로 보이는 내용이 있어요.`);
+      }
+      return { term, meaning };
+    });
+  }
+
+  const pairId = readOptionalClean(raw.pairId, `소식 "${id}"의 짝 기사 ID`, 1, 60);
+  if (pairId && !ID_PATTERN.test(pairId)) {
+    fail(`소식 "${id}"의 짝 기사 ID 형식이 올바르지 않아요.`);
+  }
+  const perspectiveLabel = readOptionalClean(
+    raw.perspectiveLabel,
+    `소식 "${id}"의 시선 이름`,
+    1,
+    NEWS_LIMITS.perspectiveLabel.max,
+  );
+
+  const result: NewsItem = {
     id,
     category: raw.category,
     title,
     summary,
     sourceLabel,
     isExample: raw.isExample,
-    check: {
-      statement,
-      answer: answer as CheckAnswer,
-      explanation,
-    },
+    check,
+    ...(extraChecks && extraChecks.length ? { extraChecks } : {}),
+    ...(gradeBand ? { gradeBand } : {}),
+    ...(glossary && glossary.length ? { glossary } : {}),
+    ...(pairId ? { pairId } : {}),
+    ...(perspectiveLabel ? { perspectiveLabel } : {}),
   };
+  const texts = newsItemTexts(result);
+  if (texts.some((text) => containsPersonalPattern(text))) {
+    fail(`소식 "${id}"에 연락처나 이메일처럼 개인정보로 보이는 내용이 있어요.`);
+  }
+  return result;
 }
 
 export interface ValidateNewsPackOptions {
@@ -250,12 +348,27 @@ export function validateNewsPack(
     return validated;
   });
 
+  const description = readOptionalClean(raw.description, '뉴스 팩 설명', 1, NEWS_LIMITS.packDescription.max);
+  const author = readOptionalClean(raw.author, '뉴스 팩 만든 사람', 1, NEWS_LIMITS.packAuthor.max);
+  let createdAt: string | undefined;
+  if (raw.createdAt !== undefined && raw.createdAt !== null) {
+    if (typeof raw.createdAt !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw.createdAt)) {
+      fail('뉴스 팩 만든 날짜는 YYYY-MM-DD 형식이어야 해요.');
+    }
+    const dateCheck = new Date(`${raw.createdAt}T00:00:00`);
+    if (Number.isNaN(dateCheck.getTime())) fail('뉴스 팩 만든 날짜가 올바르지 않아요.');
+    createdAt = raw.createdAt;
+  }
+
   return {
     version: 1,
     packId,
     title,
     isExample: raw.isExample,
     items,
+    ...(description ? { description } : {}),
+    ...(author ? { author } : {}),
+    ...(createdAt ? { createdAt } : {}),
   };
 }
 

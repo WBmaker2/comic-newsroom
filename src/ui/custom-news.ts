@@ -1,5 +1,5 @@
-import type { NewsCategory, NewsItem } from '../domain/types';
-import { CATEGORY_LABELS, CATEGORY_ORDER } from '../domain/labels';
+import type { CheckAnswer, GradeBand, NewsCategory, NewsCheck, NewsItem } from '../domain/types';
+import { CATEGORY_LABELS, CATEGORY_ORDER, CHECK_ANSWER_LABELS } from '../domain/labels';
 import {
   NEWS_LIMITS,
   ValidationError,
@@ -11,13 +11,16 @@ import {
   MAX_CUSTOM_NEWS,
   deleteCustomNews,
   deleteImportedPack,
+  duplicateCustomNews,
+  importLocalPack,
   loadNewsCatalog,
-  renameLocalPack,
   saveCustomNews,
+  updateCustomNews,
+  updateLocalPackMeta,
 } from '../app/data';
-import { newLocalNewsId } from '../export/news-pack';
-import { categoryBadge, exampleBadge } from './news-card';
-import { clearNode, el } from './dom';
+import { newLocalNewsId, parseNewsPackImport } from '../export/news-pack';
+import { categoryBadge, exampleBadge, gradeBadge } from './news-card';
+import { el, clearNode } from './dom';
 import { icon } from './icons';
 import { openConfirm, openModal } from './modal';
 import { showToast } from './toast';
@@ -25,14 +28,13 @@ import { showToast } from './toast';
 export interface CustomNewsModalOptions {
   /** 소식을 저장하거나 지운 뒤 홈 목록을 다시 읽게 한다. */
   onChanged: () => void | Promise<void>;
+  /** 있으면 새 소식 대신 이 소식을 수정한다. */
+  editItem?: NewsItem;
 }
 
 type NewsKind = 'example' | 'real';
 
-function bindCounter(
-  input: HTMLInputElement | HTMLTextAreaElement,
-  max: number,
-): HTMLElement {
+function bindCounter(input: HTMLInputElement | HTMLTextAreaElement, max: number): HTMLElement {
   const counter = el('span', { class: 'counter', 'aria-hidden': 'true' }, `0/${max}`);
   const update = () => {
     const count = Array.from(input.value).length;
@@ -64,9 +66,13 @@ function friendlyValidationMessage(error: unknown): string {
     .replace(/뉴스 팩 /g, '');
 }
 
+const ANSWER_VALUES: CheckAnswer[] = ['fact', 'opinion', 'inference'];
+
 export function openCustomNewsModal(options: CustomNewsModalOptions): void {
-  let kind: NewsKind = 'example';
-  let answer: '' | 'fact' | 'opinion' = '';
+  const editing = options.editItem ?? null;
+  let kind: NewsKind = editing ? (editing.isExample ? 'example' : 'real') : 'example';
+  let answer: '' | CheckAnswer = editing?.check.answer ?? '';
+  let grade: '' | GradeBand = editing?.gradeBand ?? '';
 
   const formError = el('div', { class: 'form-error', role: 'alert', hidden: true });
   const showError = (message: string) => {
@@ -81,13 +87,13 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
 
   // ── 소식 종류 ──────────────────────────────────────────────
   const confirmText = el('span', {});
-  const confirmCheckbox = el('input', { type: 'checkbox', id: 'cn-confirm' });
+  const confirmCheckbox = el('input', { type: 'checkbox', id: 'cn-confirm', checked: editing !== null });
   const sourceInput = el('input', {
     type: 'text',
     id: 'cn-source',
     class: 'input',
     maxlength: 30,
-    value: '교내 예시 자료',
+    value: editing?.sourceLabel ?? '교내 예시 자료',
     placeholder: '예: 교내 예시 자료, 학급 게시판',
     autocomplete: 'off',
   });
@@ -98,7 +104,7 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
       type: 'radio',
       name: 'cn-kind',
       value,
-      checked: value === 'example',
+      checked: value === kind,
       on: {
         change: () => {
           if (!input.checked) return;
@@ -124,20 +130,37 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
       ]),
     ]);
   };
-  confirmText.textContent = '허구 또는 예시 소식임을 확인했어요 (필수)';
+  confirmText.textContent =
+    kind === 'example'
+      ? '허구 또는 예시 소식임을 확인했어요 (필수)'
+      : '공개된 자료에서 확인한 내용만 적었어요 (필수)';
 
   // ── 기본 입력 ──────────────────────────────────────────────
   const categorySelect = el(
     'select',
     { id: 'cn-category', class: 'input' },
-    CATEGORY_ORDER.map((cat) => el('option', { value: cat }, CATEGORY_LABELS[cat])),
+    CATEGORY_ORDER.map((cat) =>
+      el('option', { value: cat, selected: editing?.category === cat }, CATEGORY_LABELS[cat]),
+    ),
   ) as HTMLSelectElement;
+
+  const gradeSelect = el(
+    'select',
+    { id: 'cn-grade', class: 'input' },
+    [
+      el('option', { value: '' }, '정하지 않음'),
+      el('option', { value: 'lower' }, '3~4학년 (쉬운 소식)'),
+      el('option', { value: 'upper' }, '5~6학년 (깊이 있는 소식)'),
+    ],
+  ) as HTMLSelectElement;
+  gradeSelect.value = grade;
 
   const titleInput = el('input', {
     type: 'text',
     id: 'cn-title',
     class: 'input',
     maxlength: NEWS_LIMITS.title.max,
+    value: editing?.title ?? '',
     placeholder: '예: 우리 반 텃밭에 새싹이 났어요',
     autocomplete: 'off',
   }) as HTMLInputElement;
@@ -149,6 +172,7 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
         id: `cn-summary-${index + 1}`,
         class: 'input',
         maxlength: NEWS_LIMITS.summary.max,
+        value: editing?.summary[index] ?? '',
         placeholder: [
           '① 누가, 언제, 무엇을 했는지 핵심 사실',
           '② 왜 그렇게 했는지, 어떻게 알게 됐는지',
@@ -163,6 +187,7 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
     id: 'cn-statement',
     class: 'input',
     maxlength: NEWS_LIMITS.statement.max,
+    value: editing?.check.statement ?? '',
     placeholder: '소식 속 문장 하나를 그대로 적어 보세요',
     autocomplete: 'off',
   }) as HTMLInputElement;
@@ -172,15 +197,17 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
     class: 'input textarea',
     maxlength: NEWS_LIMITS.explanation.max,
     rows: 3,
-    placeholder: '왜 사실인지, 왜 의견인지 2~3문장으로 설명해 주세요.',
+    value: editing?.check.explanation ?? '',
+    placeholder: '왜 사실·의견·추측인지 2~3문장으로 설명해 주세요.',
   }) as HTMLTextAreaElement;
 
   const answerRadios: HTMLInputElement[] = [];
-  const answerOption = (value: 'fact' | 'opinion', label: string, hint: string) => {
+  const answerOption = (value: CheckAnswer, label: string, hint: string) => {
     const input = el('input', {
       type: 'radio',
       name: 'cn-answer',
       value,
+      checked: editing?.check.answer === value,
       on: {
         change: () => {
           if (input.checked) answer = value;
@@ -213,6 +240,99 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
     ),
   );
 
+  // ── 추가 확인 문항(최대 2개) ────────────────────────────────
+  interface ExtraBlock {
+    root: HTMLElement;
+    statement: HTMLInputElement;
+    answer: HTMLSelectElement;
+    explanation: HTMLTextAreaElement;
+  }
+  const extraBlocks: ExtraBlock[] = [];
+  const extraHost = el('div', { class: 'extra-checks-host' });
+  const addExtraBtn = el(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn--outline btn--sm',
+      'data-testid': 'cn-add-extra-check',
+      on: { click: () => addExtraBlock() },
+    },
+    [icon('plus', 16), '확인 문항 추가'],
+  ) as HTMLButtonElement;
+  const syncExtraButton = () => {
+    addExtraBtn.hidden = extraBlocks.length >= NEWS_LIMITS.extraChecksMax;
+  };
+  function addExtraBlock(initial?: Partial<NewsCheck>): void {
+    if (extraBlocks.length >= NEWS_LIMITS.extraChecksMax) return;
+    const index = extraBlocks.length + 1;
+    const statement = el('input', {
+      type: 'text',
+      class: 'input',
+      maxlength: NEWS_LIMITS.statement.max,
+      value: initial?.statement ?? '',
+      placeholder: '추가로 확인할 문장',
+      autocomplete: 'off',
+      'aria-label': `추가 확인 문항 ${index} 문장`,
+    }) as HTMLInputElement;
+    const answerSelect = el(
+      'select',
+      { class: 'input', 'aria-label': `추가 확인 문항 ${index} 정답` },
+      [
+        el('option', { value: '' }, '정답 고르기'),
+        ...ANSWER_VALUES.map((value) =>
+          el('option', { value, selected: initial?.answer === value }, CHECK_ANSWER_LABELS[value]),
+        ),
+      ],
+    ) as HTMLSelectElement;
+    const explanation = el('textarea', {
+      class: 'input textarea',
+      rows: 2,
+      maxlength: NEWS_LIMITS.explanation.max,
+      value: initial?.explanation ?? '',
+      placeholder: '왜 그런지 2~3문장으로 설명해 주세요.',
+      'aria-label': `추가 확인 문항 ${index} 해설`,
+    }) as HTMLTextAreaElement;
+    const root = el('div', { class: 'extra-check-item' }, [
+      el('div', { class: 'label-row' }, [
+        el('span', { class: 'field-label' }, `추가 문항 ${index}`),
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn--ghost btn--sm',
+            'aria-label': `추가 확인 문항 ${index} 빼기`,
+            on: {
+              click: () => {
+                const at = extraBlocks.findIndex((block) => block.root === root);
+                if (at >= 0) extraBlocks.splice(at, 1);
+                root.remove();
+                syncExtraButton();
+              },
+            },
+          },
+          [icon('trash', 16), '빼기'],
+        ),
+      ]),
+      statement,
+      el('div', { class: 'extra-check-row' }, [answerSelect]),
+      explanation,
+    ]);
+    extraBlocks.push({ root, statement, answer: answerSelect, explanation });
+    extraHost.appendChild(root);
+    syncExtraButton();
+  }
+  for (const extra of editing?.extraChecks ?? []) addExtraBlock(extra);
+  if (!editing?.extraChecks?.length) syncExtraButton();
+
+  const extraSection = el('div', { class: 'field extra-checks-field' }, [
+    el('div', { class: 'label-row' }, [
+      el('span', { class: 'field-label' }, '추가 확인 문항 (선택)'),
+      addExtraBtn,
+    ]),
+    el('p', { class: 'helper-text' }, '같은 소식으로 사실·의견·추측을 한 번 더 확인해요. 최대 2개까지 넣을 수 있어요.'),
+    extraHost,
+  ]);
+
   // ── 폼 조립 ────────────────────────────────────────────────
   const dateHelperId = 'cn-explanation-help';
   explanationInput.setAttribute('aria-describedby', dateHelperId);
@@ -229,16 +349,20 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
         ]),
       ]),
       el('fieldset', { class: 'choice-fieldset' }, [
-        el('legend', { class: 'field-label' }, [ '어떤 소식인가요?', el('span', { class: 'req', 'aria-hidden': 'true' }, ' *') ]),
+        el('legend', { class: 'field-label' }, [
+          '어떤 소식인가요?',
+          el('span', { class: 'req', 'aria-hidden': 'true' }, ' *'),
+        ]),
         el('div', { class: 'radio-card-grid' }, [
           kindOption('example', '허구·예시 소식', '직접 지어낸 이야기예요. 화면과 인쇄물에 “예시 소식” 배지가 붙어요.'),
           kindOption('real', '공개 자료의 실제 소식', '공개된 자료에서 확인한 내용만 적어요. 출처 라벨을 꼭 남겨요.'),
         ]),
       ]),
-      el('div', { class: 'form-grid' }, [
+      el('div', { class: 'form-grid form-grid--three' }, [
+        el('div', { class: 'field' }, [fieldLabel('분야', 'cn-category'), categorySelect]),
         el('div', { class: 'field' }, [
-          fieldLabel('분야', 'cn-category'),
-          categorySelect,
+          fieldLabel('학년 구분', 'cn-grade', false),
+          gradeSelect,
         ]),
         el('div', { class: 'field' }, [
           el('div', { class: 'label-row' }, [
@@ -246,44 +370,46 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
             bindCounter(sourceInput as HTMLInputElement, NEWS_LIMITS.sourceLabel.max),
           ]),
           sourceInput,
-          el('p', { class: 'helper-text' }, '예: 교내 예시 자료, 학급 게시판'),
         ]),
       ]),
       el('div', { class: 'field' }, [
-        el('div', { class: 'label-row' }, [
-          fieldLabel('제목', 'cn-title'),
-          bindCounter(titleInput, NEWS_LIMITS.title.max),
-        ]),
+        el('div', { class: 'label-row' }, [fieldLabel('제목', 'cn-title'), bindCounter(titleInput, NEWS_LIMITS.title.max)]),
         titleInput,
       ]),
       el('div', { class: 'field' }, [
-        el('div', { class: 'label-row' }, [
-          fieldLabel('3줄 요약', 'cn-summary-1'),
-        ]),
-        el('div', { class: 'summary-inputs' }, summaryInputs.map((input, index) =>
-          el('div', { class: 'summary-input-row' }, [
-            el('span', { class: 'summary-index', 'aria-hidden': 'true' }, String(index + 1)),
-            input,
-            bindCounter(input, NEWS_LIMITS.summary.max),
-          ]),
-        )),
+        el('div', { class: 'label-row' }, [fieldLabel('3줄 요약', 'cn-summary-1')]),
+        el(
+          'div',
+          { class: 'summary-inputs' },
+          summaryInputs.map((input, index) =>
+            el('div', { class: 'summary-input-row' }, [
+              el('span', { class: 'summary-index', 'aria-hidden': 'true' }, String(index + 1)),
+              input,
+              bindCounter(input, NEWS_LIMITS.summary.max),
+            ]),
+          ),
+        ),
       ]),
       el('div', { class: 'field' }, [
         el('div', { class: 'label-row' }, [
-          fieldLabel('사실/의견 확인 문장', 'cn-statement'),
+          fieldLabel('확인 문장', 'cn-statement'),
           bindCounter(statementInput, NEWS_LIMITS.statement.max),
         ]),
         el('div', { class: 'statement-row' }, [
           statementInput,
           el('div', { class: 'copy-chips', role: 'group', 'aria-label': '요약에서 확인 문장 가져오기' }, copyButtons),
         ]),
-        el('p', { class: 'helper-text' }, '소식 속 문장 하나를 그대로 옮겨 적고, 사실인지 의견인지 골라요.'),
+        el('p', { class: 'helper-text' }, '소식 속 문장 하나를 그대로 옮겨 적고, 사실·의견·추측 중 무엇인지 골라요.'),
       ]),
       el('fieldset', { class: 'choice-fieldset' }, [
-        el('legend', { class: 'field-label' }, ['확인 문장의 정답', el('span', { class: 'req', 'aria-hidden': 'true' }, ' *')]),
-        el('div', { class: 'seg seg--two' }, [
+        el('legend', { class: 'field-label' }, [
+          '확인 문장의 정답',
+          el('span', { class: 'req', 'aria-hidden': 'true' }, ' *'),
+        ]),
+        el('div', { class: 'seg seg--three' }, [
           answerOption('fact', '사실', '확인할 수 있는 일·수치·날짜'),
           answerOption('opinion', '의견', '가치 판단·느낌·전망'),
+          answerOption('inference', '추측', '근거는 있지만 확인되지 않은 짐작'),
         ]),
       ]),
       el('div', { class: 'field' }, [
@@ -292,23 +418,17 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
           bindCounter(explanationInput, NEWS_LIMITS.explanation.max),
         ]),
         explanationInput,
-        el('p', { class: 'helper-text', id: dateHelperId }, '2~3문장으로 이유를 설명해 주세요. 예: “의견이에요. ‘좋은 변화’는 사람마다 다르게 느낄 수 있어요.”'),
+        el('p', { class: 'helper-text', id: dateHelperId }, '2~3문장으로 이유를 설명해 주세요.'),
       ]),
-      el('label', { class: 'check-row', for: 'cn-confirm' }, [
-        confirmCheckbox,
-        el('span', {}, confirmText),
-      ]),
+      extraSection,
+      el('label', { class: 'check-row', for: 'cn-confirm' }, [confirmCheckbox, el('span', {}, confirmText)]),
       formError,
       el('div', { class: 'form-actions' }, [
-        el(
-          'button',
-          { type: 'button', class: 'btn btn--outline', on: { click: () => handle.close() } },
-          '취소',
-        ),
+        el('button', { type: 'button', class: 'btn btn--outline', on: { click: () => handle.close() } }, '취소'),
         el(
           'button',
           { type: 'submit', class: 'btn btn--accent', 'data-testid': 'save-custom-news' },
-          [icon('plus', 18), '소식 저장하기'],
+          editing ? [icon('check', 18), '수정 저장하기'] : [icon('plus', 18), '소식 저장하기'],
         ),
       ]),
     ],
@@ -318,6 +438,81 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
   const manageSummary = el('summary', { class: 'manage-summary' }, '내 소식·가져온 팩 관리');
   const manageBody = el('div', { class: 'manage-body' });
   const manageDetails = el('details', { class: 'manage-details' }, [manageSummary, manageBody]);
+  const localPackFile = el('input', {
+    type: 'file',
+    accept: '.json,application/json',
+    class: 'visually-hidden-file',
+    tabindex: '-1',
+    'aria-hidden': 'true',
+    'data-testid': 'local-pack-file',
+  }) as HTMLInputElement;
+
+  const openImportModeDialog = (pack: Parameters<typeof importLocalPack>[0]): void => {
+    const closeChoice = () => choiceModal.close();
+    const run = async (mode: 'merge' | 'replace') => {
+      try {
+        const result = await importLocalPack(pack, mode);
+        closeChoice();
+        showToast(
+          mode === 'merge'
+            ? `내 소식에 ${result.added}개를 합쳤어요.${result.skipped ? ` 겹치는 제목 ${result.skipped}개는 건너뛰었어요.` : ''}`
+            : `내 소식을 “${result.pack.title}” 내용으로 바꿨어요. (${result.pack.items.length}개)`,
+          'success',
+        );
+        await refreshManage();
+        await options.onChanged();
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : '소식 팩을 가져오지 못했어요.', 'error');
+      }
+    };
+    const choiceModal = openModal({
+      title: '내 소식 팩을 어떻게 가져올까요?',
+      size: 'md',
+      content: el('div', {}, [
+        el('p', { class: 'modal-lead' }, `“${pack.title}” 소식 ${pack.items.length}개를 내 소식에 가져와요.`),
+        el('ul', { class: 'check-list' }, [
+          el('li', {}, [el('strong', {}, '합치기: '), '지금 내 소식을 두고 새 소식만 더해요. 제목이 같으면 건너뛰고, 최대 20개를 넘으면 안내해요.']),
+          el('li', {}, [el('strong', {}, '바꾸기: '), '지금 내 소식을 지우고 이 팩의 소식으로 바꿔요.']),
+        ]),
+      ]),
+      footer: [
+        el('button', { type: 'button', class: 'btn btn--outline', on: { click: closeChoice } }, '취소'),
+        el(
+          'button',
+          { type: 'button', class: 'btn btn--outline', 'data-testid': 'local-pack-replace', on: { click: () => void run('replace') } },
+          '이 팩으로 바꾸기',
+        ),
+        el(
+          'button',
+          { type: 'button', class: 'btn btn--accent', 'data-testid': 'local-pack-merge', on: { click: () => void run('merge') } },
+          '기존 내 소식에 합치기',
+        ),
+      ],
+    });
+  };
+
+  localPackFile.addEventListener('change', async () => {
+    const file = localPackFile.files?.[0];
+    localPackFile.value = '';
+    if (!file) return;
+    if (file.size > 1_000_000) {
+      showToast('내 소식 팩 JSON은 1MB 이하여야 해요.', 'error');
+      return;
+    }
+    let text = '';
+    try {
+      text = await file.text();
+    } catch {
+      showToast('파일을 읽지 못했어요.', 'error');
+      return;
+    }
+    const parsed = parseNewsPackImport(text);
+    if (!parsed.ok) {
+      showToast(parsed.error, 'error');
+      return;
+    }
+    openImportModeDialog(parsed.pack);
+  });
 
   const refreshManage = async (): Promise<void> => {
     const catalog = await loadNewsCatalog();
@@ -325,39 +520,69 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
     clearNode(manageBody);
 
     const renameError = el('div', { class: 'field-error', role: 'alert', hidden: true });
+    const pack = catalog.localPack;
     const packTitleInput = el('input', {
       type: 'text',
       class: 'input',
       id: 'pack-title-input',
       maxlength: 60,
-      value: catalog.localPack.title,
+      value: pack.title,
       placeholder: '예: 5학년 2반 소식 팩',
       autocomplete: 'off',
       'aria-label': '내 소식 팩 이름',
       'data-testid': 'pack-title-input',
     }) as HTMLInputElement;
-    const renameHint = el(
-      'p',
-      { class: 'helper-text' },
-      '팩 이름은 ‘내 소식 팩 내보내기’ JSON 파일의 제목으로 쓰여요. 학급·학년 이름을 붙여 보세요.',
-    );
+    const packDescInput = el('input', {
+      type: 'text',
+      class: 'input',
+      id: 'pack-description-input',
+      maxlength: 120,
+      value: pack.description ?? '',
+      placeholder: '예: 5학년 2학기 학교·생활 소식 모음',
+      autocomplete: 'off',
+      'data-testid': 'pack-description-input',
+    }) as HTMLInputElement;
+    const packAuthorInput = el('input', {
+      type: 'text',
+      class: 'input',
+      id: 'pack-author-input',
+      maxlength: 30,
+      value: pack.author ?? '',
+      placeholder: '예: 5학년 담당 선생님',
+      autocomplete: 'off',
+      'data-testid': 'pack-author-input',
+    }) as HTMLInputElement;
+    const packDateInput = el('input', {
+      type: 'date',
+      class: 'input',
+      id: 'pack-created-input',
+      value: pack.createdAt ?? '',
+      'data-testid': 'pack-created-input',
+    }) as HTMLInputElement;
     const renameButton = el(
       'button',
       { type: 'submit', class: 'btn btn--outline btn--sm', 'data-testid': 'pack-title-save' },
-      '이름 저장',
+      '팩 정보 저장',
     ) as HTMLButtonElement;
     if (!catalog.local.length) {
       packTitleInput.disabled = true;
+      packDescInput.disabled = true;
+      packAuthorInput.disabled = true;
+      packDateInput.disabled = true;
       renameButton.disabled = true;
-      renameHint.textContent = '소식을 먼저 하나 넣으면 팩 이름을 바꿀 수 있어요.';
     }
     const renameForm = el(
       'form',
       { class: 'manage-group manage-pack-rename' },
       [
-        el('h4', {}, '내 소식 팩 이름'),
-        renameHint,
+        el('h4', {}, '내 소식 팩 정보'),
+        el('p', { class: 'helper-text' }, '팩 이름·설명·만든 사람·날짜는 ‘내 소식 팩 내보내기’와 ‘수업 팩’ JSON에 함께 담겨요.'),
         el('div', { class: 'pack-rename-row' }, [packTitleInput, renameButton]),
+        el('div', { class: 'pack-meta-grid' }, [
+          el('div', { class: 'field' }, [fieldLabel('설명', 'pack-description-input', false), packDescInput]),
+          el('div', { class: 'field' }, [fieldLabel('만든 사람', 'pack-author-input', false), packAuthorInput]),
+          el('div', { class: 'field' }, [fieldLabel('만든 날짜', 'pack-created-input', false), packDateInput]),
+        ]),
         renameError,
       ],
     );
@@ -366,16 +591,40 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
       renameError.hidden = true;
       renameError.textContent = '';
       try {
-        const renamed = await renameLocalPack(packTitleInput.value);
-        showToast(`소식 팩 이름을 “${renamed.title}”으로 저장했어요.`, 'success');
+        const updated = await updateLocalPackMeta({
+          title: packTitleInput.value,
+          description: packDescInput.value,
+          author: packAuthorInput.value,
+          createdAt: packDateInput.value,
+        });
+        showToast(`소식 팩 정보를 저장했어요: “${updated.title}”`, 'success');
         await refreshManage();
         await options.onChanged();
       } catch (error) {
-        renameError.textContent = error instanceof Error ? error.message : '이름을 저장하지 못했어요.';
+        renameError.textContent = error instanceof Error ? error.message : '팩 정보를 저장하지 못했어요.';
         renameError.hidden = false;
       }
     });
     manageBody.appendChild(renameForm);
+
+    const importGroup = el('div', { class: 'manage-group' }, [
+      el('h4', {}, '내 소식 팩 파일 가져오기'),
+      el('p', { class: 'helper-text' }, '다른 기기에서 내보낸 내 소식 팩 JSON을 합치거나 바꿔 넣을 수 있어요.'),
+      el('div', { class: 'pack-rename-row' }, [
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn--outline btn--sm',
+            'data-testid': 'local-pack-import',
+            on: { click: () => localPackFile.click() },
+          },
+          [icon('fileJson', 16), '내 소식 팩 가져오기 (합치기/바꾸기)'],
+        ),
+        localPackFile,
+      ]),
+    ]);
+    manageBody.appendChild(importGroup);
 
     const localList = el('div', { class: 'manage-group' }, [
       el('h4', {}, `내가 직접 넣은 소식 ${catalog.local.length}개`),
@@ -390,6 +639,7 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
             el('div', { class: 'manage-item-info' }, [
               el('div', { class: 'manage-item-badges' }, [
                 categoryBadge(item.category),
+                gradeBadge(item.gradeBand),
                 exampleBadge(item.isExample),
                 item.isExample
                   ? el('span', { class: 'source-note source-note--example' }, '실제 기사가 아닙니다')
@@ -397,29 +647,72 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
               ]),
               el('span', { class: 'manage-item-title' }, item.title),
             ]),
-            el(
-              'button',
-              {
-                type: 'button',
-                class: 'btn btn--ghost btn--icon',
-                'aria-label': `${item.title} 소식 삭제`,
-                on: {
-                  click: async () => {
-                    const ok = await openConfirm({
-                      title: '이 소식을 삭제할까요?',
-                      message: `"${item.title}" 소식을 이 기기에서 지워요. 이미 만든 작품 안의 소식은 그대로 남아요.`,
-                      confirmLabel: '삭제',
-                    });
-                    if (!ok) return;
-                    await deleteCustomNews(item.id);
-                    await refreshManage();
-                    await options.onChanged();
-                    showToast('소식을 삭제했어요.', 'success');
+            el('div', { class: 'manage-item-actions' }, [
+              el(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn--ghost btn--icon',
+                  'aria-label': `${item.title} 소식 수정`,
+                  title: '수정',
+                  'data-testid': `manage-edit-${item.id}`,
+                  on: {
+                    click: () => {
+                      handle.close();
+                      openCustomNewsModal({ ...options, editItem: item });
+                    },
                   },
                 },
-              },
-              icon('trash', 18),
-            ),
+                icon('settings', 18),
+              ),
+              el(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn--ghost btn--icon',
+                  'aria-label': `${item.title} 소식 복제`,
+                  title: '복제',
+                  'data-testid': `manage-duplicate-${item.id}`,
+                  on: {
+                    click: async () => {
+                      try {
+                        const copy = await duplicateCustomNews(item.id);
+                        showToast(`“${copy.title}” 소식을 만들었어요.`, 'success');
+                        await refreshManage();
+                        await options.onChanged();
+                      } catch (error) {
+                        showToast(error instanceof Error ? error.message : '복제하지 못했어요.', 'error');
+                      }
+                    },
+                  },
+                },
+                icon('copy', 18),
+              ),
+              el(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn btn--ghost btn--icon',
+                  'aria-label': `${item.title} 소식 삭제`,
+                  title: '삭제',
+                  on: {
+                    click: async () => {
+                      const ok = await openConfirm({
+                        title: '이 소식을 삭제할까요?',
+                        message: `"${item.title}" 소식을 이 기기에서 지워요. 이미 만든 작품 안의 소식은 그대로 남아요.`,
+                        confirmLabel: '삭제',
+                      });
+                      if (!ok) return;
+                      await deleteCustomNews(item.id);
+                      await refreshManage();
+                      await options.onChanged();
+                      showToast('소식을 삭제했어요.', 'success');
+                    },
+                  },
+                },
+                icon('trash', 18),
+              ),
+            ]),
           ]),
         );
       }
@@ -434,28 +727,28 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
       importedList.appendChild(el('p', { class: 'helper-text' }, '가져온 소식 팩이 없어요.'));
     } else {
       const ul = el('ul', { class: 'manage-list' });
-      for (const pack of catalog.imported) {
+      for (const imported of catalog.imported) {
         ul.appendChild(
           el('li', { class: 'manage-item' }, [
             el('div', { class: 'manage-item-info' }, [
-              el('span', { class: 'manage-item-title' }, pack.title),
-              el('span', { class: 'helper-text' }, `소식 ${pack.items.length}개${pack.isExample ? ' · 예시 팩' : ''}`),
+              el('span', { class: 'manage-item-title' }, imported.title),
+              el('span', { class: 'helper-text' }, `소식 ${imported.items.length}개${imported.isExample ? ' · 예시 팩' : ''}`),
             ]),
             el(
               'button',
               {
                 type: 'button',
                 class: 'btn btn--ghost btn--icon',
-                'aria-label': `${pack.title} 팩 삭제`,
+                'aria-label': `${imported.title} 팩 삭제`,
                 on: {
                   click: async () => {
                     const ok = await openConfirm({
                       title: '가져온 소식 팩을 삭제할까요?',
-                      message: `"${pack.title}" 팩과 그 안의 소식 ${pack.items.length}개를 이 기기에서 지워요. 이미 만든 작품은 그대로 남아요.`,
+                      message: `"${imported.title}" 팩과 그 안의 소식 ${imported.items.length}개를 이 기기에서 지워요. 이미 만든 작품은 그대로 남아요.`,
                       confirmLabel: '팩 삭제',
                     });
                     if (!ok) return;
-                    await deleteImportedPack(pack.packId);
+                    await deleteImportedPack(imported.packId);
                     await refreshManage();
                     await options.onChanged();
                     showToast('가져온 소식 팩을 삭제했어요.', 'success');
@@ -484,6 +777,7 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
     const sourceLabel = sourceInput.value.trim();
     const statement = statementInput.value.trim();
     const explanation = explanationInput.value.trim();
+    grade = (gradeSelect.value || '') as '' | GradeBand;
 
     if (!confirmCheckbox.checked) {
       showError(
@@ -495,18 +789,43 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
       return;
     }
     if (!answer) {
-      showError('확인 문장이 사실인지 의견인지 골라 주세요.');
+      showError('확인 문장이 사실·의견·추측 중 무엇인지 골라 주세요.');
       answerRadios[0]?.focus();
       return;
     }
-    const rawTexts = [title, ...summaries, sourceLabel, statement, explanation];
+    const extraChecks: NewsCheck[] = [];
+    for (let i = 0; i < extraBlocks.length; i += 1) {
+      const block = extraBlocks[i];
+      const s = block.statement.value.trim();
+      const a = block.answer.value;
+      const ex = block.explanation.value.trim();
+      if (!s && !a && !ex) continue;
+      if (!s || !a || !ex) {
+        showError(`추가 확인 문항 ${i + 1}의 문장·정답·해설을 모두 채워 주세요.`);
+        block.statement.focus();
+        return;
+      }
+      extraChecks.push({
+        statement: cleanText(s, 200),
+        answer: a as CheckAnswer,
+        explanation: ex.replace(/\s+/g, ' ').trim(),
+      });
+    }
+    const rawTexts = [
+      title,
+      ...summaries,
+      sourceLabel,
+      statement,
+      explanation,
+      ...extraChecks.flatMap((c) => [c.statement, c.explanation]),
+    ];
     if (rawTexts.some((text) => containsPersonalPattern(text))) {
       showError('연락처나 이름은 빼고 적어 주세요. 이메일·전화번호처럼 개인정보로 보이는 내용은 저장할 수 없어요.');
       return;
     }
 
     const raw: NewsItem = {
-      id: newLocalNewsId(),
+      id: editing ? editing.id : newLocalNewsId(),
       category,
       title: cleanText(title, 200),
       summary: summaries as [string, string, string],
@@ -514,17 +833,21 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
       isExample: kind === 'example',
       check: {
         statement: cleanText(statement, 200),
-        answer,
+        answer: answer as CheckAnswer,
         explanation: explanation.replace(/\s+/g, ' ').trim(),
       },
+      ...(extraChecks.length ? { extraChecks } : {}),
+      ...(grade ? { gradeBand: grade } : {}),
+      ...(editing?.glossary ? { glossary: editing.glossary } : {}),
     };
 
     submitting = true;
     try {
       const validated = validateNewsItem(raw);
-      await saveCustomNews(validated);
+      if (editing) await updateCustomNews(validated);
+      else await saveCustomNews(validated);
       handle.close();
-      showToast('소식을 저장했어요. 목록에서 확인해 보세요.', 'success');
+      showToast(editing ? '소식을 수정했어요.' : '소식을 저장했어요. 목록에서 확인해 보세요.', 'success');
       await options.onChanged();
     } catch (error) {
       showError(friendlyValidationMessage(error));
@@ -534,11 +857,17 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
   });
 
   const handle = openModal({
-    title: '내 소식 직접 넣기',
+    title: editing ? '내 소식 수정' : '내 소식 직접 넣기',
     size: 'xl',
     className: 'custom-news-modal',
     content: el('div', { class: 'custom-news-content' }, [
-      el('p', { class: 'modal-lead' }, '교사나 학생이 직접 짧은 소식을 넣어 만화의 재료로 써요. 내 소식은 최대 20개까지 이 기기에 저장돼요.'),
+      el(
+        'p',
+        { class: 'modal-lead' },
+        editing
+          ? '내가 넣은 소식을 고쳐요. 수정해도 이미 만든 작품 안의 소식은 그대로 남아요.'
+          : '교사나 학생이 직접 짧은 소식을 넣어 만화의 재료로 써요. 내 소식은 최대 20개까지 이 기기에 저장돼요.',
+      ),
       form,
       manageDetails,
     ]),

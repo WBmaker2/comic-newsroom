@@ -7,7 +7,7 @@ import {
 } from '../domain/news';
 import { PROJECT_LIMITS, sortProjectsByUpdatedAt, validateComicProject } from '../domain/project';
 import { clearAllData, listPacks, listProjects, putPack, putProject } from '../storage/idb';
-import { loadSettings } from '../storage/local';
+import { loadSettings, sanitizeSettings } from '../storage/local';
 
 export const BACKUP_FORMAT = 'comic-newsroom-backup';
 export const BACKUP_VERSION = 1;
@@ -17,6 +17,11 @@ export interface BackupSettings {
   fontSize: Settings['fontSize'];
   reducedMotion: boolean;
   highContrast: boolean;
+  simpleMode: boolean;
+  descriptiveFileNames: boolean;
+  classTitle: string;
+  defaultTemplate: Settings['defaultTemplate'];
+  lessonRubric: string[];
 }
 
 export interface BackupFile {
@@ -50,6 +55,11 @@ export async function createBackup(): Promise<BackupFile> {
       fontSize: settings.fontSize,
       reducedMotion: settings.reducedMotion,
       highContrast: settings.highContrast,
+      simpleMode: settings.simpleMode,
+      descriptiveFileNames: settings.descriptiveFileNames,
+      classTitle: settings.classTitle,
+      defaultTemplate: settings.defaultTemplate,
+      lessonRubric: settings.lessonRubric,
     },
   };
 }
@@ -120,13 +130,16 @@ export function parseBackupImport(text: string): BackupImportResult {
       typeof root.settings === 'object' && root.settings !== null
         ? (root.settings as Record<string, unknown>)
         : {};
+    const sanitized = sanitizeSettings(rawSettings);
     const settings: BackupSettings = {
-      fontSize:
-        rawSettings.fontSize === 'large' || rawSettings.fontSize === 'xlarge'
-          ? rawSettings.fontSize
-          : 'normal',
-      reducedMotion: rawSettings.reducedMotion === true,
-      highContrast: rawSettings.highContrast === true,
+      fontSize: sanitized.fontSize,
+      reducedMotion: sanitized.reducedMotion,
+      highContrast: sanitized.highContrast,
+      simpleMode: sanitized.simpleMode,
+      descriptiveFileNames: sanitized.descriptiveFileNames,
+      classTitle: sanitized.classTitle,
+      defaultTemplate: sanitized.defaultTemplate,
+      lessonRubric: sanitized.lessonRubric,
     };
 
     return {

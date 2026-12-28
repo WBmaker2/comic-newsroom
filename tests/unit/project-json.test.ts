@@ -73,7 +73,9 @@ describe('프로젝트 JSON 내보내기·가져오기', () => {
   });
 
   it('파일명은 날짜 기반이며 개인정보를 넣지 않는다', () => {
-    expect(projectExportFilename(sampleProject())).toBe('comic-newsroom-project_20261228.json');
+    expect(projectExportFilename(sampleProject())).toMatch(/^만화신문_.*_20261228\.json$/);
+    expect(projectExportFilename(sampleProject(), false)).toBe('comic-newsroom-project_20261228.json');
+    expect(projectExportFilename(sampleProject())).not.toMatch(/@|010/);
   });
 
   it('가져온 프로젝트에는 새 ID와 현재 시각을 부여한다', () => {
@@ -230,7 +232,7 @@ describe('뉴스 팩 JSON 가져오기·내보내기', () => {
     const parsed = parseNewsPackImport(serializeNewsPack(pack));
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.pack.items).toHaveLength(12);
+    expect(parsed.pack.items).toHaveLength(14);
     expect(parsed.pack.isExample).toBe(true);
   });
 

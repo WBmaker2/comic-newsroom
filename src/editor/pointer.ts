@@ -19,6 +19,8 @@ export interface CanvasGuides {
   panelId: string;
   centerX: boolean;
   centerY: boolean;
+  alignX?: number[];
+  alignY?: number[];
 }
 
 export interface CanvasPointerCallbacks {
@@ -136,7 +138,7 @@ export function attachCanvasPointer(
     const handleEl = target.closest('[data-handle]');
     if (handleEl && selectedId) {
       const found = findElement(project, selectedId);
-      if (!found) return;
+      if (!found || found.element.locked === true) return;
       const panelIndex = project.panels.findIndex((p) => p.id === found.panel.id);
       const slot = slotsForTemplate(project.templateId)[panelIndex];
       if (!slot) return;
@@ -193,11 +195,16 @@ export function attachCanvasPointer(
         event.preventDefault();
         return;
       }
+      if (found.element.locked === true) {
+        callbacks.selectElement(id, found.panel.id);
+        event.preventDefault();
+        return;
+      }
       const alreadySelected = callbacks.getSelectedIds().includes(id);
       if (!alreadySelected) callbacks.selectElement(id, found.panel.id);
       const selected = new Set(alreadySelected ? callbacks.getSelectedIds() : [id]);
       const group = found.panel.elements
-        .filter((item) => selected.has(item.id))
+        .filter((item) => selected.has(item.id) && item.locked !== true && item.hidden !== true)
         .map((item) => ({ id: item.id, x: item.x, y: item.y }));
       if (!group.length) group.push({ id, x: found.element.x, y: found.element.y });
       callbacks.beginTransaction('요소 이동');
@@ -243,25 +250,63 @@ export function attachCanvasPointer(
     if (drag.kind === 'move') {
       const ctm = svg.getScreenCTM();
       const pxPerUnit = ctm ? Math.hypot(ctm.a, ctm.b) : 1;
-      const dxNorm = ((page.x - drag.startPage.x) / drag.slot.w) * 100;
-      const dyNorm = ((page.y - drag.startPage.y) / drag.slot.h) * 100;
+      const pageThreshold = event.shiftKey ? 0 : SNAP_PX / Math.max(pxPerUnit, 0.01);
       const thresholdX = event.shiftKey
         ? 0
         : clamp((SNAP_PX / Math.max(pxPerUnit, 0.01) / drag.slot.w) * 100, 0, MAX_SNAP_NORM);
       const thresholdY = event.shiftKey
         ? 0
         : clamp((SNAP_PX / Math.max(pxPerUnit, 0.01) / drag.slot.h) * 100, 0, MAX_SNAP_NORM);
+      const state = drag;
+      const startBox = elementPageBox(state.startEl, state.slot);
+      const rawDxPage = page.x - state.startPage.x;
+      const rawDyPage = page.y - state.startPage.y;
+      const selX = [startBox.x, startBox.cx, startBox.x + startBox.w];
+      const selY = [startBox.y, startBox.cy, startBox.y + startBox.h];
+      const memberIds = new Set(state.group.map((member) => member.id));
+      const panel = callbacks.getProject().panels.find((item) => item.id === state.panelId);
+      let alignDxPage = 0;
+      let alignDyPage = 0;
+      let bestX = pageThreshold + 0.001;
+      let bestY = pageThreshold + 0.001;
+      if (pageThreshold > 0 && panel) {
+        for (const other of panel.elements) {
+          if (memberIds.has(other.id) || other.hidden === true) continue;
+          const box = elementPageBox(other, state.slot);
+          const otherX = [box.x, box.cx, box.x + box.w];
+          const otherY = [box.y, box.cy, box.y + box.h];
+          for (const sAnchor of selX) {
+            for (const oAnchor of otherX) {
+              const diff = oAnchor - (sAnchor + rawDxPage);
+              if (Math.abs(diff) < bestX) {
+                bestX = Math.abs(diff);
+                alignDxPage = diff;
+              }
+            }
+          }
+          for (const sAnchor of selY) {
+            for (const oAnchor of otherY) {
+              const diff = oAnchor - (sAnchor + rawDyPage);
+              if (Math.abs(diff) < bestY) {
+                bestY = Math.abs(diff);
+                alignDyPage = diff;
+              }
+            }
+          }
+        }
+      }
+      const dxNorm = ((rawDxPage + alignDxPage) / state.slot.w) * 100;
+      const dyNorm = ((rawDyPage + alignDyPage) / state.slot.h) * 100;
       const snap = snapBoxPosition(
         {
-          x: drag.startEl.x + dxNorm,
-          y: drag.startEl.y + dyNorm,
-          w: drag.startEl.w,
-          h: drag.startEl.h,
+          x: state.startEl.x + dxNorm,
+          y: state.startEl.y + dyNorm,
+          w: state.startEl.w,
+          h: state.startEl.h,
         },
-        drag.slot,
+        state.slot,
         { x: thresholdX, y: thresholdY },
       );
-      const state = drag;
       const shiftX = snap.x - state.startEl.x;
       const shiftY = snap.y - state.startEl.y;
       callbacks.updateLive((project) => {
@@ -275,10 +320,32 @@ export function attachCanvasPointer(
         }
         return next;
       });
+      const alignX: number[] = [];
+      const alignY: number[] = [];
+      if (!event.shiftKey && panel) {
+        const shiftPageX = (shiftX / 100) * state.slot.w;
+        const shiftPageY = (shiftY / 100) * state.slot.h;
+        for (const other of panel.elements) {
+          if (memberIds.has(other.id) || other.hidden === true) continue;
+          const box = elementPageBox(other, state.slot);
+          for (const oAnchor of [box.x, box.cx, box.x + box.w]) {
+            for (const sAnchor of selX) {
+              if (Math.abs(sAnchor + shiftPageX - oAnchor) < 0.05 && !alignX.includes(oAnchor)) alignX.push(oAnchor);
+            }
+          }
+          for (const oAnchor of [box.y, box.cy, box.y + box.h]) {
+            for (const sAnchor of selY) {
+              if (Math.abs(sAnchor + shiftPageY - oAnchor) < 0.05 && !alignY.includes(oAnchor)) alignY.push(oAnchor);
+            }
+          }
+        }
+      }
       callbacks.setSnapGuides({
         panelId: state.panelId,
         centerX: snap.centerX,
         centerY: snap.centerY,
+        ...(alignX.length ? { alignX } : {}),
+        ...(alignY.length ? { alignY } : {}),
       });
       return;
     }

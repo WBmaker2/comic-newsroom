@@ -9,6 +9,7 @@ import {
   saveSettings,
 } from './storage/local';
 import { clearPrintRoot } from './export/print';
+import { flushRegisteredSave } from './app/bridge';
 import { closeAllModals } from './ui/modal';
 import { renderHome } from './ui/home';
 import { renderCheckQuiz } from './ui/check-quiz';
@@ -131,8 +132,14 @@ function showUpdateBanner(): void {
   const reload = document.createElement('button');
   reload.type = 'button';
   reload.className = 'btn btn--accent btn--sm';
-  reload.textContent = '새로고침';
-  reload.addEventListener('click', () => window.location.reload());
+  reload.textContent = '저장 후 새로고침';
+  reload.addEventListener('click', () => {
+    reload.disabled = true;
+    reload.textContent = '저장 중…';
+    void flushRegisteredSave().finally(() => {
+      window.location.reload();
+    });
+  });
   const dismiss = document.createElement('button');
   dismiss.type = 'button';
   dismiss.className = 'btn btn--ghost btn--icon btn--sm';

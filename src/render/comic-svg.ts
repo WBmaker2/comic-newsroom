@@ -60,6 +60,9 @@ export interface RenderGuides {
   panelId: string;
   centerX: boolean;
   centerY: boolean;
+  /** 다른 요소와 정렬된 페이지 좌표(선택) */
+  alignX?: number[];
+  alignY?: number[];
 }
 
 export interface RenderComicOptions {
@@ -524,18 +527,21 @@ function renderMasthead(project: ComicProject): SVGGElement {
   return svgEl('g', { class: 'masthead' }, children);
 }
 
-function truthFlags(project: ComicProject): { fact: boolean; imagination: boolean } {
+function truthFlags(project: ComicProject): { fact: boolean; opinion: boolean; imagination: boolean } {
   let fact = false;
+  let opinion = false;
   let imagination = false;
   for (const panel of project.panels) {
     if (panel.truthTag === 'fact') fact = true;
+    if (panel.truthTag === 'opinion') opinion = true;
     if (panel.truthTag === 'imagination') imagination = true;
     for (const el of panel.elements) {
       if (el.truthTag === 'fact') fact = true;
+      if (el.truthTag === 'opinion') opinion = true;
       if (el.truthTag === 'imagination') imagination = true;
     }
   }
-  return { fact, imagination };
+  return { fact, opinion, imagination };
 }
 
 function truthBadgeWidth(tag: TruthTag): number {
@@ -547,13 +553,14 @@ function renderTruthBadge(tag: TruthTag, x: number, y: number): SVGGElement {
   const w = truthBadgeWidth(tag);
   const h = 4.8;
   const isFact = tag === 'fact';
+  const isOpinion = tag === 'opinion';
   return svgEl(
     'g',
     { class: `truth-badge truth-badge--${tag}`, 'data-truth-tag': tag },
     [
       svgRect(x, y, w, h, {
         rx: 1.2,
-        fill: isFact ? '#0e5f5a' : PAPER,
+        fill: isFact ? '#0e5f5a' : isOpinion ? YELLOW : PAPER,
         stroke: isFact ? '#0e5f5a' : INK,
         'stroke-width': isFact ? 0.4 : 0.55,
       }),
@@ -587,6 +594,7 @@ function renderFooter(project: ComicProject): SVGGElement {
   const flags = truthFlags(project);
   const legendItems: TruthTag[] = [];
   if (flags.fact) legendItems.push('fact');
+  if (flags.opinion) legendItems.push('opinion');
   if (flags.imagination) legendItems.push('imagination');
   let legendLeft = badgeX;
   if (legendItems.length) {
@@ -604,6 +612,8 @@ function renderFooter(project: ComicProject): SVGGElement {
     legendItems.forEach((tag, index) => {
       if (tag === 'fact') {
         children.push(svgCircle(cursor + circleR, centerY, circleR, { fill: INK, stroke: INK, 'stroke-width': 0.4 }));
+      } else if (tag === 'opinion') {
+        children.push(svgCircle(cursor + circleR, centerY, circleR, { fill: YELLOW, stroke: INK, 'stroke-width': 0.55 }));
       } else {
         children.push(svgCircle(cursor + circleR, centerY, circleR, { fill: PAPER, stroke: INK, 'stroke-width': 0.55 }));
       }
@@ -667,6 +677,29 @@ function renderFooter(project: ComicProject): SVGGElement {
       }),
     );
   }
+  const evidenceItems: string[] = [];
+  for (const panel of project.panels) {
+    if (panel.evidence) evidenceItems.push(panel.evidence);
+    for (const el of panel.elements) {
+      if (el.hidden !== true && el.evidence) evidenceItems.push(el.evidence);
+    }
+  }
+  const uniqueEvidence = Array.from(new Set(evidenceItems));
+  if (uniqueEvidence.length) {
+    const full = `근거: ${uniqueEvidence.join(' · ')}`;
+    const chars = Array.from(full);
+    const clipped = chars.length > 118 ? `${chars.slice(0, 117).join('')}…` : full;
+    children.push(
+      svgTextEl(clipped, {
+        x,
+        y: y + 11.3,
+        'font-family': FONT_SANS,
+        'font-size': 2.25,
+        'font-weight': 600,
+        fill: INK_SOFT,
+      }),
+    );
+  }
   return svgEl('g', { class: 'source-strip' }, children);
 }
 
@@ -689,21 +722,33 @@ function renderSelectionOverlay(
       'pointer-events': 'none',
     }),
   ];
+  if (el.locked === true) {
+    return svgEl(
+      'g',
+      {
+        class: 'selection-overlay selection-overlay--locked',
+        transform,
+        'aria-hidden': 'true',
+        'data-selected-id': el.id,
+      },
+      children,
+    );
+  }
   const handles: Array<[HandleName, number, number]> = [
     ['nw', box.x, box.y],
     ['ne', box.x + box.w, box.y],
     ['sw', box.x, box.y + box.h],
     ['se', box.x + box.w, box.y + box.h],
   ];
-  const size = 3.8;
+  const size = 4.6;
   for (const [name, hx, hy] of handles) {
     children.push(
       svgEl('g', { class: 'sel-handle', 'data-handle': name }, [
         svgEl('rect', {
-          x: hx - 5.5,
-          y: hy - 5.5,
-          width: 11,
-          height: 11,
+          x: hx - 7,
+          y: hy - 7,
+          width: 14,
+          height: 14,
           fill: 'transparent',
           stroke: 'none',
         }),
@@ -722,8 +767,8 @@ function renderSelectionOverlay(
   children.push(
     svgLine(topX, topY, topX, rotY + 2.1, { stroke: SEL, 'stroke-width': 0.45 }),
     svgEl('g', { class: 'sel-handle sel-handle--rotate', 'data-handle': 'rotate' }, [
-      svgCircle(topX, rotY, 5.2, { fill: 'transparent', stroke: 'none' }),
-      svgCircle(topX, rotY, 2.5, {
+      svgCircle(topX, rotY, 6.2, { fill: 'transparent', stroke: 'none' }),
+      svgCircle(topX, rotY, 3, {
         fill: PAPER,
         stroke: SEL,
         'stroke-width': 0.65,
@@ -912,6 +957,24 @@ function renderEditOverlays(
           }),
         );
       }
+      for (const gx of guides.alignX ?? []) {
+        guide.appendChild(
+          svgLine(gx, slot.y, gx, slot.y + slot.h, {
+            stroke: '#c2255c',
+            'stroke-width': 0.45,
+            'stroke-dasharray': '1.6 1.1',
+          }),
+        );
+      }
+      for (const gy of guides.alignY ?? []) {
+        guide.appendChild(
+          svgLine(slot.x, gy, slot.x + slot.w, gy, {
+            stroke: '#c2255c',
+            'stroke-width': 0.45,
+            'stroke-dasharray': '1.6 1.1',
+          }),
+        );
+      }
       nodes.push(guide);
     }
   }
@@ -969,7 +1032,7 @@ export function renderComicSvg(
   renderCounter += 1;
   const prefix = opts.idPrefix ?? `comic${renderCounter}`;
   const slots = slotsForTemplate(project.templateId);
-  const summary = comicSummary(project);
+  const summary = project.altText?.trim() || comicSummary(project);
   const desc = transcriptText(project);
   const names = buildElementNames(project);
 
@@ -1057,7 +1120,7 @@ function renderPanel(
     renderBackgroundGraphic(panel.background, slot, bgUid),
   ];
 
-  const sorted = [...panel.elements].sort((a, b) => a.z - b.z);
+  const sorted = [...panel.elements].filter((el) => el.hidden !== true).sort((a, b) => a.z - b.z);
   const badges: SVGElement[] = [];
   for (const el of sorted) {
     const { transform, children } = renderElementGraphic(el, panel, slot, inEditor);
