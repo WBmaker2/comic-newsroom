@@ -1,0 +1,34 @@
+{
+  "name": "만화 신문 편집국",
+  "short_name": "만화 신문",
+  "description": "짧은 소식을 읽고 사실과 의견을 확인한 뒤 3~6컷 만화 신문으로 완성하는 오프라인 미디어 리터러시 창작 앱",
+  "lang": "ko",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f2e8d5",
+  "theme_color": "#f2e8d5",
+  "categories": ["education", "art", "news"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

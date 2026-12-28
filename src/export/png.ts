@@ -1,0 +1,69 @@
+import type { ComicProject } from '../domain/types';
+import { formatLocalDateLabel } from '../domain/news';
+import { serializeComicSvg } from '../render/comic-svg';
+import { downloadBlob } from './download';
+
+export const PNG_WIDTH = 1240;
+export const PNG_HEIGHT = 1754;
+
+export function pngFilename(project: ComicProject): string {
+  const label = /^\d{4}-\d{2}-\d{2}$/.test(project.masthead.dateLabel)
+    ? project.masthead.dateLabel
+    : formatLocalDateLabel();
+  return `comic-news_${label.replace(/-/g, '')}.png`;
+}
+
+export function loadImageFromUrl(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('만화 이미지를 불러오지 못했어요.'));
+    image.src = url;
+  });
+}
+
+/**
+ * 같은 SVG 렌더러의 결과를 1240×1754 Canvas에 그려 PNG Blob으로 만든다.
+ * SVG 직렬화 → Blob URL → Image → Canvas → toBlob("image/png").
+ */
+export async function renderProjectPngBlob(
+  project: ComicProject,
+  width = PNG_WIDTH,
+  height = PNG_HEIGHT,
+): Promise<Blob> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    throw new Error('이 환경에서는 PNG를 만들 수 없어요.');
+  }
+  const svgString = serializeComicSvg(project, { width, height });
+  const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(svgBlob);
+  try {
+    const image = await loadImageFromUrl(url);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas를 사용할 수 없어요.');
+    ctx.fillStyle = '#fffdf7';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(image, 0, 0, width, height);
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((result) => {
+        if (result) resolve(result);
+        else reject(new Error('PNG 파일을 만들지 못했어요.'));
+      }, 'image/png');
+    });
+    return blob;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function downloadProjectPng(
+  project: ComicProject,
+): Promise<{ filename: string; blob: Blob }> {
+  const blob = await renderProjectPngBlob(project);
+  const filename = pngFilename(project);
+  downloadBlob(filename, blob);
+  return { filename, blob };
+}

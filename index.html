@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ko" data-font-size="normal" data-motion="full">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f2e8d5" />
+    <meta name="color-scheme" content="light" />
+    <meta
+      name="description"
+      content="짧은 소식을 읽고 사실과 의견을 확인한 뒤 3~6컷 만화 신문으로 완성하는 오프라인 미디어 리터러시 창작 앱"
+    />
+    <title>만화 신문 편집국</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="apple-touch-icon" href="./icons/icon-180.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+  </head>
+  <body>
+    <div id="app">
+      <div class="boot-screen" role="status">
+        <span class="boot-mark" aria-hidden="true"></span>
+        <p>편집국 문을 여는 중…</p>
+      </div>
+    </div>
+    <div id="print-root" class="print-root" aria-hidden="true"></div>
+    <div id="modal-root"></div>
+    <div id="toast-root" class="toast-root"></div>
+    <div id="sr-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+    <noscript>
+      <div class="noscript">만화 신문 편집국은 자바스크립트가 필요합니다. 브라우저 설정에서 자바스크립트를 켜 주세요.</div>
+    </noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
