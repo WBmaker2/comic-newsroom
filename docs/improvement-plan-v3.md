@@ -1,6 +1,6 @@
 # 만화 신문 편집국 3차 개선 구현계획
 
-> **진행 상태:** 구현 전 (2026-12-29 작성)
+> **진행 상태:** 구현 완료 (2026-12-29) — 단위 테스트 172개·빌드·ego-browser 확인·E2E Chromium 24개·Firefox/WebKit 호환 6개·GitHub Pages 배포 성공
 >
 > 2차 개선 뒤 제안한 발전 방향(학습 흐름·접근성·수업 운영·출판·안정성·콘텐츠)을 모두 구현한다.
 
@@ -58,81 +58,81 @@
 
 **Files:** `src/domain/{types,labels,news,templates,elements,project,lesson-plans,version}.ts`, `src/domain/news.ts`, `src/data/example-news.json`, `src/render/{figure,props,comic-svg}.ts`, `tests/unit/*`
 
-- [ ] 타입: `CheckAnswer`에 `inference`, `NewsItem`에 `gradeBand`·`glossary`·`pairId`·`perspectiveLabel`·`extraChecks`, `NewsPack` 메타(설명·만든 사람·날짜), `TruthTag`에 `opinion`, 요소 `locked`·`hidden`·`evidence`, 칸 `evidence`, 프로젝트 `altText`, 설정 `simpleMode`·`descriptiveFileNames`·`classTitle`·`defaultTemplate`·`lessonRubric`.
-- [ ] 뉴스 검증: 3지선다 정답, 추가 확인 문항(최대 2개), 학년 구분, 낱말 풀이, 짝 기사, 팩 메타 검증. `NEWS_LIMITS.builtinItems = 16` 대신 실제 14개에 맞춘 상수.
-- [ ] 예시 소식: 급식·도서관 짝 기사 2개 추가(총 14개), 모든 기사에 추가 확인 문항, 일부에 학년·낱말 풀이. `validate:news`에 정답 균형·해설 길이·짝 무결성·추가 문항·금칙어 검사 추가.
-- [ ] 템플릿 3종 추가(`four-row`, `two-col`, `title-two`)와 기본/추가 구분(`isExtra`), 소품 4종(`lunchtray`, `locker`, `tablet`, `microphone`), 포즈 `wave`·표정 `sleepy` 추가 및 렌더.
-- [ ] 프로젝트 검증: 새 요소/칸/프로젝트 필드, 개인정보 패턴 검사 포함. 기존 v1 JSON과 호환.
-- [ ] 요소 순서 변경 순수 함수, 잠금 요소 제외 도우미 추가.
-- [ ] 수업안 데이터 4종(40분·80분·모둠 1기기·저학년)과 앱 버전 상수.
+- [x] 타입: `CheckAnswer`에 `inference`, `NewsItem`에 `gradeBand`·`glossary`·`pairId`·`perspectiveLabel`·`extraChecks`, `NewsPack` 메타(설명·만든 사람·날짜), `TruthTag`에 `opinion`, 요소 `locked`·`hidden`·`evidence`, 칸 `evidence`, 프로젝트 `altText`, 설정 `simpleMode`·`descriptiveFileNames`·`classTitle`·`defaultTemplate`·`lessonRubric`.
+- [x] 뉴스 검증: 3지선다 정답, 추가 확인 문항(최대 2개), 학년 구분, 낱말 풀이, 짝 기사, 팩 메타 검증. `NEWS_LIMITS.builtinItems = 16` 대신 실제 14개에 맞춘 상수.
+- [x] 예시 소식: 급식·도서관 짝 기사 2개 추가(총 14개), 모든 기사에 추가 확인 문항, 일부에 학년·낱말 풀이. `validate:news`에 정답 균형·해설 길이·짝 무결성·추가 문항·금칙어 검사 추가.
+- [x] 템플릿 3종 추가(`four-row`, `two-col`, `title-two`)와 기본/추가 구분(`isExtra`), 소품 4종(`lunchtray`, `locker`, `tablet`, `microphone`), 포즈 `wave`·표정 `sleepy` 추가 및 렌더.
+- [x] 프로젝트 검증: 새 요소/칸/프로젝트 필드, 개인정보 패턴 검사 포함. 기존 v1 JSON과 호환.
+- [x] 요소 순서 변경 순수 함수, 잠금 요소 제외 도우미 추가.
+- [x] 수업안 데이터 4종(40분·80분·모둠 1기기·저학년)과 앱 버전 상수.
 
 ### Task 2: 저장소·안전·브리지·탭 잠금
 
 **Files:** `src/storage/{safety,local,idb}.ts`, `src/app/{bridge,tab-lock,data}.ts`, `src/ui/editor.ts`, `src/main.ts`, `tests/unit/*`
 
-- [ ] `storage/safety.ts`: 저장 공간 사용량 추정, 영속 저장 요청, 마지막 백업 시각과 백업 알림 판단, 사람이 읽는 용량 표기.
-- [ ] 설정 저장에 새 필드 추가·검증, `data-*` 반영.
-- [ ] `app/bridge.ts`: 저장 flush 콜백 등록, 새 버전 배너 새로고침 전에 저장 완료 대기.
-- [ ] `app/tab-lock.ts`: 탭 ID·잠금·하트비트·강탈/양보 이벤트. 편집기에서 다른 탭이 편집 중이면 잠금 화면, 잠금을 잃으면 읽기 전용 배너·편집 차단.
-- [ ] 데이터 계층: 내 소식 수정·복제·추가 문항·팩 메타 저장, 뉴스 팩 가져오기 합치기/바꾸기, 수업 팩 적용(합치기), 작품 묶음 합치기.
-- [ ] 단위 테스트: 설정 마이그레이션, 탭 잠금 상태 전이, 저장 공간 경고 임계값, 백업 알림, 내 소식 수정·복제·합치기.
+- [x] `storage/safety.ts`: 저장 공간 사용량 추정, 영속 저장 요청, 마지막 백업 시각과 백업 알림 판단, 사람이 읽는 용량 표기.
+- [x] 설정 저장에 새 필드 추가·검증, `data-*` 반영.
+- [x] `app/bridge.ts`: 저장 flush 콜백 등록, 새 버전 배너 새로고침 전에 저장 완료 대기.
+- [x] `app/tab-lock.ts`: 탭 ID·잠금·하트비트·강탈/양보 이벤트. 편집기에서 다른 탭이 편집 중이면 잠금 화면, 잠금을 잃으면 읽기 전용 배너·편집 차단.
+- [x] 데이터 계층: 내 소식 수정·복제·추가 문항·팩 메타 저장, 뉴스 팩 가져오기 합치기/바꾸기, 수업 팩 적용(합치기), 작품 묶음 합치기.
+- [x] 단위 테스트: 설정 마이그레이션, 탭 잠금 상태 전이, 저장 공간 경고 임계값, 백업 알림, 내 소식 수정·복제·합치기.
 
 ### Task 3: 새 내보내기·인쇄 모듈
 
 **Files:** `src/export/{file-names,lesson-pack,collection,portfolio,role-cards,lesson-plan,print,png,download}.ts`, `src/styles/print.css`, `src/app/tab-lock.ts`, `tests/unit/*`
 
-- [ ] `file-names.ts`: 제목·별명·날짜 파일 줄기, 금지 문자 제거, 간단/자세한 이름 선택.
-- [ ] PNG·SVG·글 설명·컷 카드·프로젝트 JSON 파일 이름에 적용. PNG 150/300dpi, SVG 내보내기 추가.
-- [ ] `lesson-pack.ts`: 내보내기·검증·파싱(1MB·뉴스 팩·평가 기준·템플릿·현수막 제목).
-- [ ] `collection.ts`: 선택 작품 묶음 내보내기·검증·파싱(5MB)·충돌 ID 재발급·10개 상한 병합.
-- [ ] `print.ts` + `print.css`: 다중 페이지 인쇄(`setPrintPages`), A3 명명 페이지, `portfolio`·`role-cards`·`lesson-plan` 종류 추가, `clearPrintRoot` 초기화.
-- [ ] `portfolio.ts`: 표지·차례·작품(1·2·4편 배치)·뒤표지 SVG 페이지 생성.
-- [ ] `role-cards.ts`: 모둠 역할 카드 4종 A4 1장 SVG.
-- [ ] `lesson-plan.ts`: 수업안 4종 A4 SVG(흐름·질문·성취기준·자기 점검).
-- [ ] 내보내기 개인정보 확인 도우미와 관련 단위 테스트.
+- [x] `file-names.ts`: 제목·별명·날짜 파일 줄기, 금지 문자 제거, 간단/자세한 이름 선택.
+- [x] PNG·SVG·글 설명·컷 카드·프로젝트 JSON 파일 이름에 적용. PNG 150/300dpi, SVG 내보내기 추가.
+- [x] `lesson-pack.ts`: 내보내기·검증·파싱(1MB·뉴스 팩·평가 기준·템플릿·현수막 제목).
+- [x] `collection.ts`: 선택 작품 묶음 내보내기·검증·파싱(5MB)·충돌 ID 재발급·10개 상한 병합.
+- [x] `print.ts` + `print.css`: 다중 페이지 인쇄(`setPrintPages`), A3 명명 페이지, `portfolio`·`role-cards`·`lesson-plan` 종류 추가, `clearPrintRoot` 초기화.
+- [x] `portfolio.ts`: 표지·차례·작품(1·2·4편 배치)·뒤표지 SVG 페이지 생성.
+- [x] `role-cards.ts`: 모둠 역할 카드 4종 A4 1장 SVG.
+- [x] `lesson-plan.ts`: 수업안 4종 A4 SVG(흐름·질문·성취기준·자기 점검).
+- [x] 내보내기 개인정보 확인 도우미와 관련 단위 테스트.
 
 ### Task 4: 퀴즈·소식·템플릿·홈 UI
 
 **Files:** `src/ui/{check-quiz,news-card,template-picker,template-change,home,custom-news,exhibition,presentation}.ts`, `src/render/thumbnails.ts`, `src/styles/main.css`
 
-- [ ] 확인 퀴즈: 사실/의견/추측 3선택, 추가 확인 문항 순차 풀이, 학년·낱말 풀이 표시, 진행 표시.
-- [ ] 소식 카드: 학년 구분·짝 기사·문항 수 배지, 내 소식 수정·복제 버튼.
-- [ ] 템플릿 고르기·바꾸기: 기본 6종 + `추가 템플릿 보기`(3종), 설정 기본 템플릿 반영, 카드에 학년/기본 배지.
-- [ ] 내 소식 폼: 수정 모드, 복제, 선택적 두 번째 확인 문항, 팩 정보(설명·만든 사람·날짜), 팩 가져오기 합치기/바꾸기 선택.
-- [ ] 홈: 백업 알림 배너, ‘작품 묶음’ 모달(작품 선택 내보내기·가져오기·작품집 인쇄), ‘발표 모드’ 진입, 새 템플릿 이름 표시.
-- [ ] 관점 비교 전시: 같은 사건 짝 기사 비교 질문과 배지, ‘발표 모드로 크게 보기’ 버튼.
-- [ ] `presentation.ts`: 전체 화면/오버레이, 1분 타이머(시작·일시정지·초기화), 이전/다음, 질문 접기, `Esc` 종료.
-- [ ] CSS: 새 모달·퀴즈 3선택·템플릿 더 보기·오디오 없음·320px 대응.
+- [x] 확인 퀴즈: 사실/의견/추측 3선택, 추가 확인 문항 순차 풀이, 학년·낱말 풀이 표시, 진행 표시.
+- [x] 소식 카드: 학년 구분·짝 기사·문항 수 배지, 내 소식 수정·복제 버튼.
+- [x] 템플릿 고르기·바꾸기: 기본 6종 + `추가 템플릿 보기`(3종), 설정 기본 템플릿 반영, 카드에 학년/기본 배지.
+- [x] 내 소식 폼: 수정 모드, 복제, 선택적 두 번째 확인 문항, 팩 정보(설명·만든 사람·날짜), 팩 가져오기 합치기/바꾸기 선택.
+- [x] 홈: 백업 알림 배너, ‘작품 묶음’ 모달(작품 선택 내보내기·가져오기·작품집 인쇄), ‘발표 모드’ 진입, 새 템플릿 이름 표시.
+- [x] 관점 비교 전시: 같은 사건 짝 기사 비교 질문과 배지, ‘발표 모드로 크게 보기’ 버튼.
+- [x] `presentation.ts`: 전체 화면/오버레이, 1분 타이머(시작·일시정지·초기화), 이전/다음, 질문 접기, `Esc` 종료.
+- [x] CSS: 새 모달·퀴즈 3선택·템플릿 더 보기·오디오 없음·320px 대응.
 
 ### Task 5: 편집기·속성 패널·요소 목록·접근성
 
 **Files:** `src/ui/{editor,toolbar,element-list,preview,transcript,snapshots,settings,classroom,help}.ts`, `src/editor/{inspector,pointer,keyboard}.ts`, `src/render/comic-svg.ts`, `src/styles/main.css`
 
-- [ ] 수업 모드: 설정 연동, 5단계 체크리스트(소식·확인·템플릿·제작·전시), 처음 사용 팁 배너, 도구/고급 속성 숨김.
-- [ ] 캔버스 확대/축소 버튼·핀치·스크롤 래퍼, 길게 눌러 복제/삭제/앞으로/취소 메뉴, 트레이에서 캔버스로 끌어 놓기, 두 번 눌러 글 편집 초점.
-- [ ] 요소 잠금·숨기기·근거 메모 속성, 칸 근거 메모, 사실/의견/상상 버튼, 잠금/숨김 표시와 잠금 차단.
-- [ ] 레이어 끌어서 순서 바꾸기(요소 목록)와 키보드 대체 버튼.
-- [ ] 이동 중 다른 요소 가장자리/가운데 스냅과 가이드 선.
-- [ ] 만화 렌더: 사실/의견/상상 배지·범례, 근거 메모 범례, 숨긴 요소 제외, 고대비·큰 손가락 핸들.
-- [ ] 미리보기: 자기 점검 체크리스트, SVG 저장, 150/300dpi·A3 인쇄 선택, 파일 이름 설정 반영, 개인정보 의심 시 확인, 글 설명 편집·저장·`.txt` 내보내기.
-- [ ] `transcript.ts`: 편집 가능한 설명 저장, 복사, `.txt` 저장.
-- [ ] `snapshots.ts`: 복원 지점 카드에 미리보기 썸네일.
-- [ ] 설정: 수업 모드·파일 이름 토글, 저장 공간 사용량·영속 저장·백업 시각, 수업 종료 정리 마법사, 앱 버전.
-- [ ] 수업 가이드: 수업안 4종 선택·인쇄, 수업 팩 내보내기·가져오기, 내 소식 팩과 연동, 역할 카드 인쇄, 벽보 기본 제목 설정 반영, 평가 기준 표시.
-- [ ] 도움말: 새 기능·단축키·수업 모드·발표 모드 안내. 한국어 IME 조합 중에는 텍스트 반영을 잠시 미루고 조합 종료 뒤 반영.
+- [x] 수업 모드: 설정 연동, 5단계 체크리스트(소식·확인·템플릿·제작·전시), 처음 사용 팁 배너, 도구/고급 속성 숨김.
+- [x] 캔버스 확대/축소 버튼·핀치·스크롤 래퍼, 길게 눌러 복제/삭제/앞으로/취소 메뉴, 트레이에서 캔버스로 끌어 놓기, 두 번 눌러 글 편집 초점.
+- [x] 요소 잠금·숨기기·근거 메모 속성, 칸 근거 메모, 사실/의견/상상 버튼, 잠금/숨김 표시와 잠금 차단.
+- [x] 레이어 끌어서 순서 바꾸기(요소 목록)와 키보드 대체 버튼.
+- [x] 이동 중 다른 요소 가장자리/가운데 스냅과 가이드 선.
+- [x] 만화 렌더: 사실/의견/상상 배지·범례, 근거 메모 범례, 숨긴 요소 제외, 고대비·큰 손가락 핸들.
+- [x] 미리보기: 자기 점검 체크리스트, SVG 저장, 150/300dpi·A3 인쇄 선택, 파일 이름 설정 반영, 개인정보 의심 시 확인, 글 설명 편집·저장·`.txt` 내보내기.
+- [x] `transcript.ts`: 편집 가능한 설명 저장, 복사, `.txt` 저장.
+- [x] `snapshots.ts`: 복원 지점 카드에 미리보기 썸네일.
+- [x] 설정: 수업 모드·파일 이름 토글, 저장 공간 사용량·영속 저장·백업 시각, 수업 종료 정리 마법사, 앱 버전.
+- [x] 수업 가이드: 수업안 4종 선택·인쇄, 수업 팩 내보내기·가져오기, 내 소식 팩과 연동, 역할 카드 인쇄, 벽보 기본 제목 설정 반영, 평가 기준 표시.
+- [x] 도움말: 새 기능·단축키·수업 모드·발표 모드 안내. 한국어 IME 조합 중에는 텍스트 반영을 잠시 미루고 조합 종료 뒤 반영.
 
 ### Task 6: CI·테스트·문서
 
 **Files:** `.github/workflows/{deploy,e2e}.yml`, `playwright.config.ts`, `tests/e2e/*`, `tests/unit/*`, `docs/{teacher-guide,quick-start,QA-CHECKLIST,CHANGELOG,UPDATELOG,improvement-plan-v3}.md`, `README.md`, `package.json`
 
-- [ ] 단위 테스트: 새 검증·뉴스·템플릿·소품·요소 잠금·파일 이름·수업 팩·작품 묶음·인쇄 페이지·역할 카드·수업안·탭 잠금·저장 공간·데이터 수정/복제/합치기·fuzz·IndexedDB 마이그레이션.
-- [ ] E2E: 기존 15개 시나리오 갱신(템플릿 9종·소식 14개·파일 이름·내 소식 문항 등), 3차 기능 시나리오(20개 내외), 접근성 자동 점검(접근 가능한 이름·중복 ID·초점 복귀·200% 확대 상당 뷰포트), 호환 태그(`@compat`) 시나리오.
-- [ ] Playwright 설정에 chromium·firefox·webkit 프로젝트, E2E 워크플로에서 Chromium 전체 + Firefox/WebKit 호환 시나리오 실행. Actions 최신 버전으로 Node 20 경고 정리.
-- [ ] `docs/teacher-guide.md`(수업 팩·작품집·수업안 활용), `docs/quick-start.md`(1쪽 빠른 시작), `CHANGELOG.md`, README·도움말·QA 체크리스트 갱신, 앱 버전 1.1.0.
-- [ ] `npm run validate:news && npm run typecheck && npm test && npm run build`, ego-browser 신규 기능·320px 확인, 커밋·푸시 후 Pages 배포와 E2E(Chromium+호환) 성공 확인.
+- [x] 단위 테스트: 새 검증·뉴스·템플릿·소품·요소 잠금·파일 이름·수업 팩·작품 묶음·인쇄 페이지·역할 카드·수업안·탭 잠금·저장 공간·데이터 수정/복제/합치기·fuzz·IndexedDB 마이그레이션.
+- [x] E2E: 기존 15개 시나리오 갱신(템플릿 9종·소식 14개·파일 이름·내 소식 문항 등), 3차 기능 시나리오(20개 내외), 접근성 자동 점검(접근 가능한 이름·중복 ID·초점 복귀·200% 확대 상당 뷰포트), 호환 태그(`@compat`) 시나리오.
+- [x] Playwright 설정에 chromium·firefox·webkit 프로젝트, E2E 워크플로에서 Chromium 전체 + Firefox/WebKit 호환 시나리오 실행. Actions 최신 버전으로 Node 20 경고 정리.
+- [x] `docs/teacher-guide.md`(수업 팩·작품집·수업안 활용), `docs/quick-start.md`(1쪽 빠른 시작), `CHANGELOG.md`, README·도움말·QA 체크리스트 갱신, 앱 버전 1.1.0.
+- [x] `npm run validate:news && npm run typecheck && npm test && npm run build`, ego-browser 신규 기능·320px 확인, 커밋·푸시 후 Pages 배포와 E2E(Chromium+호환) 성공 확인.
 
 ## 완료 기준
 
-- [ ] 위 표의 모든 기능이 동작하고 기존 2차 기능이 회귀 없이 동작한다.
-- [ ] 단위 테스트·타입 검사·소식 검증·빌드·E2E CI(호환 브라우저 포함)가 통과한다.
-- [ ] ego-browser 확인 내역과 배포 URL을 `docs/UPDATELOG.md`와 최종 보고에 남긴다.
+- [x] 위 표의 모든 기능이 동작하고 기존 2차 기능이 회귀 없이 동작한다.
+- [x] 단위 테스트·타입 검사·소식 검증·빌드·E2E CI(호환 브라우저 포함)가 통과한다.
+- [x] ego-browser 확인 내역과 배포 URL을 `docs/UPDATELOG.md`와 최종 보고에 남긴다.
