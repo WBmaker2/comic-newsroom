@@ -2,7 +2,7 @@
 
 > **For agentic workers:** 실행자는 이 계획과 `docs/design/comic-newsroom.md`를 함께 읽고, 작업을 순서대로 구현한다. 각 작업은 실패하는 테스트를 먼저 쓰고 통과시킨 뒤 다음 작업으로 넘어간다.
 >
-> **진행 상태:** 구현 전 (2026-12-28 작성)
+> **진행 상태:** 구현 완료 (2026-12-28) — 단위 테스트 148개·빌드·ego-browser 확인·E2E 15개 CI·GitHub Pages 배포 성공
 
 **Goal:** 1차 구현에서 확인한 개선 방향—편집기 완주 경험, 미디어 리터러시 학습 장치, 출력 품질, 접근성, 운영 안정성—을 실제 기능으로 구현한다.
 
@@ -55,104 +55,104 @@
 
 **Files:** `src/domain/{types,labels,history,elements,layout,project}.ts`, `tests/unit/{elements,text-wrap,history,project-json}.test.ts`
 
-- [ ] 타입 확장: `TruthTag = 'fact' | 'imagination'`, `ElementBase.truthTag?`, `BubbleElement.autoTail?`, `Panel.truthTag?`, `Panel.storyboard?: { who; where; what; why }`, `Settings.highContrast: boolean`.
-- [ ] `elements.ts`
+- [x] 타입 확장: `TruthTag = 'fact' | 'imagination'`, `ElementBase.truthTag?`, `BubbleElement.autoTail?`, `Panel.truthTag?`, `Panel.storyboard?: { who; where; what; why }`, `Settings.highContrast: boolean`.
+- [x] `elements.ts`
   - `findFreePlacement(panel, slot, box, opts?)`: 10단위 후보 + 가장자리 후보 중 겹침이 최소인 `{x,y}`.
   - `alignElements(elements, ids, mode)`(left/centerX/right/top/centerY/bottom), `distributeElements(elements, ids, axis)`(가로/세로).
   - `duplicateElements(panel, ids, slot)`(새 ID, z 연속, +4 오프셋), `pasteElements(panel, copies, slot)`(새 ID, 자동 배치, 상한 검사).
   - `resolveBubbleTail(element, panel, slot)`(가까운 스틱맨 방향).
-- [ ] `layout.ts`: `autoSizeElement(el, slot, { shrink?, balance?, maxLines? })` — 가로 말풍선 균형 확장, 세로쓰기 폭 확장, 자막 높이 확장.
-- [ ] `history.ts`: `push(before, label?)`, `undo(current, label?)`, `redo(current, label?)`, `pastLabels`, `futureLabels`를 추가(기존 호출·테스트 호환).
-- [ ] `project.ts`: `validateComicProject`에 `truthTag`·`storyboard`·요소 `autoTail` 검증 추가, `validatePanelData` 분리·공개, `changeTemplateWithElements(project, templateId)` 추가.
-- [ ] 단위 테스트: 자동 배치가 겹침을 줄이는지, 정렬/균등 배분 좌표, 다중 복제·붙여넣기 ID, 꼬리 자동 방향, 말풍선 2~3줄 균형, 히스토리 라벨, 템플릿 변경(유지·축소·확대·40개 초과 거부), 새 필드 검증.
+- [x] `layout.ts`: `autoSizeElement(el, slot, { shrink?, balance?, maxLines? })` — 가로 말풍선 균형 확장, 세로쓰기 폭 확장, 자막 높이 확장.
+- [x] `history.ts`: `push(before, label?)`, `undo(current, label?)`, `redo(current, label?)`, `pastLabels`, `futureLabels`를 추가(기존 호출·테스트 호환).
+- [x] `project.ts`: `validateComicProject`에 `truthTag`·`storyboard`·요소 `autoTail` 검증 추가, `validatePanelData` 분리·공개, `changeTemplateWithElements(project, templateId)` 추가.
+- [x] 단위 테스트: 자동 배치가 겹침을 줄이는지, 정렬/균등 배분 좌표, 다중 복제·붙여넣기 ID, 꼬리 자동 방향, 말풍선 2~3줄 균형, 히스토리 라벨, 템플릿 변경(유지·축소·확대·40개 초과 거부), 새 필드 검증.
 
 ### Task 2: 저장소 v3·스냅샷·백업·컷 카드·벽보/피드백/현수막 렌더
 
 **Files:** `src/storage/idb.ts`, `src/app/data.ts`, `src/export/{cut-card,backup,wall-guide,feedback-cards}.ts`, `tests/unit/{storage,data,project-json,exports}.test.ts`
 
-- [ ] IndexedDB `DB_VERSION = 3`: `projectSnapshots` 스토어(keyPath `id`, index `projectId`) 추가. 기존 stores는 없을 때만 생성.
-- [ ] 스냅샷 API: `listProjectSnapshots(projectId)`, `recordProjectSnapshot(project, { force?, now?, minIntervalMs? })`(최근 3개, 15초 간격, 최신 갱신), `deleteProjectSnapshots(projectId)`(프로젝트 삭제 시 정리).
-- [ ] 데이터 계층: 로컬 팩 제목 유지·`renameLocalPack(title)`, 백업 복원 시 스냅샷 정리.
-- [ ] `cut-card.ts`: `serializeCutCard(project, panelIndex)`, `parseCutCardImport(text)`, `mergeCutIntoProject(project, panelId, cutPanel)`(40개 상한·새 ID).
-- [ ] `backup.ts`: `createBackup()`, `parseBackupImport(text)`(5MB·전체 검증), `restoreBackup(backup)`(작품·팩 교체, ID 충돌 방지).
-- [ ] `wall-guide.ts`: `WALL_LAYOUTS`(4×2·3×2·2×1), `renderWallGuideSvg(layoutId)`, `renderWallBannerSvg(title)`.
-- [ ] `feedback-cards.ts`: A4 1장에 동료 피드백 카드 4장(칭찬 한 가지·질문 한 가지)을 그리는 `renderFeedbackCardsSvg()`.
-- [ ] 단위 테스트: 스냅샷 3개 유지·15초 갱신·프로젝트 삭제 정리, 팩 이름 변경, 컷 카드 왕복·손상 거부·병합, 백업 왕복·손상/용량/27개 초과 거부, 벽보 레이아웃 메타.
+- [x] IndexedDB `DB_VERSION = 3`: `projectSnapshots` 스토어(keyPath `id`, index `projectId`) 추가. 기존 stores는 없을 때만 생성.
+- [x] 스냅샷 API: `listProjectSnapshots(projectId)`, `recordProjectSnapshot(project, { force?, now?, minIntervalMs? })`(최근 3개, 15초 간격, 최신 갱신), `deleteProjectSnapshots(projectId)`(프로젝트 삭제 시 정리).
+- [x] 데이터 계층: 로컬 팩 제목 유지·`renameLocalPack(title)`, 백업 복원 시 스냅샷 정리.
+- [x] `cut-card.ts`: `serializeCutCard(project, panelIndex)`, `parseCutCardImport(text)`, `mergeCutIntoProject(project, panelId, cutPanel)`(40개 상한·새 ID).
+- [x] `backup.ts`: `createBackup()`, `parseBackupImport(text)`(5MB·전체 검증), `restoreBackup(backup)`(작품·팩 교체, ID 충돌 방지).
+- [x] `wall-guide.ts`: `WALL_LAYOUTS`(4×2·3×2·2×1), `renderWallGuideSvg(layoutId)`, `renderWallBannerSvg(title)`.
+- [x] `feedback-cards.ts`: A4 1장에 동료 피드백 카드 4장(칭찬 한 가지·질문 한 가지)을 그리는 `renderFeedbackCardsSvg()`.
+- [x] 단위 테스트: 스냅샷 3개 유지·15초 갱신·프로젝트 삭제 정리, 팩 이름 변경, 컷 카드 왕복·손상 거부·병합, 백업 왕복·손상/용량/27개 초과 거부, 벽보 레이아웃 메타.
 
 ### Task 3: 편집 상태 저장소 확장
 
 **Files:** `src/app/store.ts`, `tests/unit/store.test.ts`
 
-- [ ] `selectedIds: string[]`(같은 칸 다중 선택), `toggleElementSelection(id)`, `selectMany(ids, panelId)`. 기존 `selectedId`는 주 선택 요소로 유지.
-- [ ] `apply(mutator, { select?, selectIds?, panelId?, label? })`, `beginTransaction(label?)`, `updateCoalesced(mutator, label?)`, `commitTransaction()`, `cancelTransaction()` — 히스토리 라벨 전달.
-- [ ] `history` 라벨 조회: `getHistoryEntries()`(되돌리기 단계·라벨·다시 실행 수), `jumpBack(steps)`.
-- [ ] `addElement(element, label='요소 추가')` 상한 검사 유지, 다중 추가는 편집기에서 `apply`로 처리.
-- [ ] `retrySave()`(error 상태에서 즉시 재시도).
-- [ ] 단위 테스트: 다중 선택 토글·다른 칸 전환·undo 후 선택 정리, 라벨 히스토리·jumpBack, apply selectIds, retrySave.
+- [x] `selectedIds: string[]`(같은 칸 다중 선택), `toggleElementSelection(id)`, `selectMany(ids, panelId)`. 기존 `selectedId`는 주 선택 요소로 유지.
+- [x] `apply(mutator, { select?, selectIds?, panelId?, label? })`, `beginTransaction(label?)`, `updateCoalesced(mutator, label?)`, `commitTransaction()`, `cancelTransaction()` — 히스토리 라벨 전달.
+- [x] `history` 라벨 조회: `getHistoryEntries()`(되돌리기 단계·라벨·다시 실행 수), `jumpBack(steps)`.
+- [x] `addElement(element, label='요소 추가')` 상한 검사 유지, 다중 추가는 편집기에서 `apply`로 처리.
+- [x] `retrySave()`(error 상태에서 즉시 재시도).
+- [x] 단위 테스트: 다중 선택 토글·다른 칸 전환·undo 후 선택 정리, 라벨 히스토리·jumpBack, apply selectIds, retrySave.
 
 ### Task 4: 렌더러 확장
 
 **Files:** `src/render/{comic-svg,figure,props,thumbnails}.ts`, `src/export/print.ts`, `src/export/png.ts`
 
-- [ ] `RenderComicOptions`: `selectedIds?: string[]`, `highContrast?: boolean`.
-- [ ] `resolveBubbleTail` 적용, 선택된 추가 요소 점선 박스(핸들은 주 선택 요소만), 편집 모드 칸 태그에 스토리보드 메모 점 표시.
-- [ ] 사실/상상 배지(요소 왼쪽 위, 칸 오른쪽 위)와 하단 범례(● 사실 / ○ 상상) — 흑백에서도 구분되는 채움/테두리.
-- [ ] 고대비 클래스 `comic-svg--high-contrast` 부여.
-- [ ] PNG: `downloadProjectPng(project, { resolution?: 150 | 300 })`, `renderProjectPngBlob` 크기 1240×1754 또는 2480×3508. `prepareComicPrint(project, opts?)`로 고대비 전달.
+- [x] `RenderComicOptions`: `selectedIds?: string[]`, `highContrast?: boolean`.
+- [x] `resolveBubbleTail` 적용, 선택된 추가 요소 점선 박스(핸들은 주 선택 요소만), 편집 모드 칸 태그에 스토리보드 메모 점 표시.
+- [x] 사실/상상 배지(요소 왼쪽 위, 칸 오른쪽 위)와 하단 범례(● 사실 / ○ 상상) — 흑백에서도 구분되는 채움/테두리.
+- [x] 고대비 클래스 `comic-svg--high-contrast` 부여.
+- [x] PNG: `downloadProjectPng(project, { resolution?: 150 | 300 })`, `renderProjectPngBlob` 크기 1240×1754 또는 2480×3508. `prepareComicPrint(project, opts?)`로 고대비 전달.
 
 ### Task 5: 편집기 상호작용·접근성 패널
 
 **Files:** `src/editor/{pointer,keyboard,inspector}.ts`, `src/ui/{editor,toolbar,element-list}.ts`, `src/editor/commands.ts`
 
-- [ ] `pointer.ts`: Shift+클릭 다중 선택, 선택 묶음 이동(같은 칸), 다른 칸 요소 클릭 시 새 선택, `beginTransaction(label)`.
-- [ ] `keyboard.ts`: 방향키 그룹 이동(1/10칸), `PageUp/PageDown` 칸 이동, `[`/`]` 맨 뒤/앞, `Ctrl/⌘+A` 칸 전체 선택, `Ctrl/⌘+C`/`V` 복사·붙여넣기, `Delete` 묶음 삭제, `Esc` 전체 해제.
-- [ ] `element-list.ts`: `selectedIds` 기반 `aria-selected`, Shift/Ctrl/⌘+클릭 추가 선택, 다중 선택 안내.
-- [ ] `toolbar.ts`: `more`(‘작업’) 탭 추가 — 템플릿 바꾸기·스토리보드·만화 글로 보기·편집 기록·복원 지점·관점 비교 전시.
-- [ ] `inspector.ts`
+- [x] `pointer.ts`: Shift+클릭 다중 선택, 선택 묶음 이동(같은 칸), 다른 칸 요소 클릭 시 새 선택, `beginTransaction(label)`.
+- [x] `keyboard.ts`: 방향키 그룹 이동(1/10칸), `PageUp/PageDown` 칸 이동, `[`/`]` 맨 뒤/앞, `Ctrl/⌘+A` 칸 전체 선택, `Ctrl/⌘+C`/`V` 복사·붙여넣기, `Delete` 묶음 삭제, `Esc` 전체 해제.
+- [x] `element-list.ts`: `selectedIds` 기반 `aria-selected`, Shift/Ctrl/⌘+클릭 추가 선택, 다중 선택 안내.
+- [x] `toolbar.ts`: `more`(‘작업’) 탭 추가 — 템플릿 바꾸기·스토리보드·만화 글로 보기·편집 기록·복원 지점·관점 비교 전시.
+- [x] `inspector.ts`
   - 선택 요소: 꼬리 자동 맞춤 토글, 사실/상상 표시(없음/사실/상상), 다중 선택 시 ‘정렬·균등 배분’ 8버튼, 복사/붙여넣기 버튼, 다중 선택 인원 표시.
   - 선택 없음: 칸 사실/상상 표시, 컷 카드 내보내기/가져오기 버튼·숨은 파일 입력.
   - 다중 선택 시 속성 변경은 주 선택 요소에 적용하고, 이동·정렬·복제·삭제·복사는 선택 묶음에 적용.
-- [ ] `editor.ts`: 자동 배치·말풍선 균형·템플릿 변경·스토리보드·기록·스냅샷·전사 보기·정렬·복사/붙여넣기·컷 카드·저장 재시도·스냅샷 기록(저장 성공 시) 오케스트레이션. 새 모달은 별도 UI 모듈로 분리.
-- [ ] 저장 배너에 ‘다시 시도’ 버튼(`save-retry`), 상단 바에 편집 기록(`history-open`)·복원 지점(`snapshots-open`) 아이콘 버튼, 모바일 집중 모드 토글(`focus-mode-toggle`, `.editor-shell.is-focus-mode`).
+- [x] `editor.ts`: 자동 배치·말풍선 균형·템플릿 변경·스토리보드·기록·스냅샷·전사 보기·정렬·복사/붙여넣기·컷 카드·저장 재시도·스냅샷 기록(저장 성공 시) 오케스트레이션. 새 모달은 별도 UI 모듈로 분리.
+- [x] 저장 배너에 ‘다시 시도’ 버튼(`save-retry`), 상단 바에 편집 기록(`history-open`)·복원 지점(`snapshots-open`) 아이콘 버튼, 모바일 집중 모드 토글(`focus-mode-toggle`, `.editor-shell.is-focus-mode`).
 
 ### Task 6: 새 모달·화면 기능
 
 **Files:** `src/ui/{template-change,storyboard,history-panel,snapshots,transcript,exhibition,preview,home,settings,custom-news,classroom}.ts`, `src/styles/main.css`
 
-- [ ] `template-change.ts`: 6개 템플릿 카드 + 요소 유지/이동 안내, 변경 시 `changeTemplateWithElements`, 40개 초과 오류 안내.
-- [ ] `storyboard.ts`: 칸별 누가/어디서/무엇을/왜 입력, 현재 요소 요약 표시, 저장 시 빈 칸은 메모 제거.
-- [ ] `history-panel.ts`: 현재 상태, 되돌리기 단계별 라벨, 다시 실행 가능 단계, 클릭 시 `jumpBack`.
-- [ ] `snapshots.ts`: 최근 복원 지점 3개(시각·제목·요소 수), 지금 저장, 복원 확인. 프로젝트 삭제 시 스냅샷도 삭제.
-- [ ] `transcript.ts`: 만화 요약·글 설명 보기, 클립보드 복사(실패 시 대체 복사).
-- [ ] `exhibition.ts`: 저장 작품 2개 선택(A/B)·맞바꾸기, 나란히 최종 SVG 전시, 비교 질문, 2개 미만 안내. 홈 ‘관점 비교 전시’ 버튼과 편집기 ‘작업’ 탭에서 연다.
-- [ ] `preview.ts`: 150/300dpi 선택, 흑백 미리보기 토글, ‘글로 보기’ 버튼, 고대비 전달.
-- [ ] `settings.ts`: 고대비 테두리 토글, 전체 백업 내보내기/가져오기(파일 선택·확인·복원·새로고침), 라이선스·도움말 링크 유지.
-- [ ] `custom-news.ts`: 내 소식 팩 이름 편집·저장.
-- [ ] `classroom.ts`: 벽보 배치 4×2/3×2/2×1 선택과 다이어그램 갱신, 배치별 가이드 인쇄, 학급 제목 현수막 인쇄(제목 입력 모달), 동료 피드백 카드 인쇄. 인쇄 provider가 마지막으로 고른 인쇄물을 반영.
-- [ ] CSS: 새 모달·정렬 버튼·사실/상상 배지·집중 모드·고대비 테두리·업데이트 배너·전시 레이아웃, 320px 대응.
+- [x] `template-change.ts`: 6개 템플릿 카드 + 요소 유지/이동 안내, 변경 시 `changeTemplateWithElements`, 40개 초과 오류 안내.
+- [x] `storyboard.ts`: 칸별 누가/어디서/무엇을/왜 입력, 현재 요소 요약 표시, 저장 시 빈 칸은 메모 제거.
+- [x] `history-panel.ts`: 현재 상태, 되돌리기 단계별 라벨, 다시 실행 가능 단계, 클릭 시 `jumpBack`.
+- [x] `snapshots.ts`: 최근 복원 지점 3개(시각·제목·요소 수), 지금 저장, 복원 확인. 프로젝트 삭제 시 스냅샷도 삭제.
+- [x] `transcript.ts`: 만화 요약·글 설명 보기, 클립보드 복사(실패 시 대체 복사).
+- [x] `exhibition.ts`: 저장 작품 2개 선택(A/B)·맞바꾸기, 나란히 최종 SVG 전시, 비교 질문, 2개 미만 안내. 홈 ‘관점 비교 전시’ 버튼과 편집기 ‘작업’ 탭에서 연다.
+- [x] `preview.ts`: 150/300dpi 선택, 흑백 미리보기 토글, ‘글로 보기’ 버튼, 고대비 전달.
+- [x] `settings.ts`: 고대비 테두리 토글, 전체 백업 내보내기/가져오기(파일 선택·확인·복원·새로고침), 라이선스·도움말 링크 유지.
+- [x] `custom-news.ts`: 내 소식 팩 이름 편집·저장.
+- [x] `classroom.ts`: 벽보 배치 4×2/3×2/2×1 선택과 다이어그램 갱신, 배치별 가이드 인쇄, 학급 제목 현수막 인쇄(제목 입력 모달), 동료 피드백 카드 인쇄. 인쇄 provider가 마지막으로 고른 인쇄물을 반영.
+- [x] CSS: 새 모달·정렬 버튼·사실/상상 배지·집중 모드·고대비 테두리·업데이트 배너·전시 레이아웃, 320px 대응.
 
 ### Task 7: 앱 셸·서비스 워커·CI
 
 **Files:** `src/main.ts`, `src/storage/local.ts`, `src/styles/main.css`, `.github/workflows/e2e.yml`, `docs/QA-CHECKLIST.md`
 
-- [ ] 설정 `highContrast` 기본값·직렬화·`data-contrast` 적용, 모든 렌더 호출에 고대비 전달.
-- [ ] `main.ts`: 서비스 워커 `controllerchange` 감지(첫 설치 제외) → “새 버전이 준비됐어요” + ‘새로고침’ 배너, 30분마다 `registration.update()`.
-- [ ] `.github/workflows/e2e.yml`: push(main)·PR·수동 실행 시 `npm ci` → Playwright Chromium 설치 → `npm run test:e2e`.
-- [ ] `docs/QA-CHECKLIST.md`: Safari/Firefox/iOS/Android·인쇄·스크린리더·교실 파일럿 체크리스트.
-- [ ] E2E 스펙에 2차 기능 시나리오 추가(다중 선택·정렬, 템플릿 변경, 스냅샷 복원, 백업, 사실/상상 태그, 컷 카드, 벽보/전시 등 핵심 흐름).
+- [x] 설정 `highContrast` 기본값·직렬화·`data-contrast` 적용, 모든 렌더 호출에 고대비 전달.
+- [x] `main.ts`: 서비스 워커 `controllerchange` 감지(첫 설치 제외) → “새 버전이 준비됐어요” + ‘새로고침’ 배너, 30분마다 `registration.update()`.
+- [x] `.github/workflows/e2e.yml`: push(main)·PR·수동 실행 시 `npm ci` → Playwright Chromium 설치 → `npm run test:e2e`.
+- [x] `docs/QA-CHECKLIST.md`: Safari/Firefox/iOS/Android·인쇄·스크린리더·교실 파일럿 체크리스트.
+- [x] E2E 스펙에 2차 기능 시나리오 추가(다중 선택·정렬, 템플릿 변경, 스냅샷 복원, 백업, 사실/상상 태그, 컷 카드, 벽보/전시 등 핵심 흐름).
 
 ### Task 8: 문서·배포 검증
 
 **Files:** `README.md`, `docs/UPDATELOG.md`, `docs/improvement-plan.md`, `src/ui/help.ts`
 
-- [ ] 도움말 단축키·새 기능 안내, README 기능·명령·CI 설명 갱신.
-- [ ] `docs/UPDATELOG.md` 오늘 날짜 섹션에 2차 개선 내역 기록(배포 전 필수).
-- [ ] `npm run validate:news && npm run typecheck && npm test && npm run build`, ego-browser로 신규 기능(다중 선택·정렬·템플릿 변경·스냅샷·백업·태그·스토리보드·컷 카드·전시·벽보/현수막/피드백·300dpi PNG·흑백·고대비·저장 재시도·키보드 단축키·320px) 확인.
-- [ ] 커밋·푸시 후 GitHub Actions 배포와 E2E 워크플로 성공 확인, 배포 URL에서 스모크 확인.
+- [x] 도움말 단축키·새 기능 안내, README 기능·명령·CI 설명 갱신.
+- [x] `docs/UPDATELOG.md` 오늘 날짜 섹션에 2차 개선 내역 기록(배포 전 필수).
+- [x] `npm run validate:news && npm run typecheck && npm test && npm run build`, ego-browser로 신규 기능(다중 선택·정렬·템플릿 변경·스냅샷·백업·태그·스토리보드·컷 카드·전시·벽보/현수막/피드백·300dpi PNG·흑백·고대비·저장 재시도·키보드 단축키·320px) 확인.
+- [x] 커밋·푸시 후 GitHub Actions 배포와 E2E 워크플로 성공 확인, 배포 URL에서 스모크 확인.
 
 ## 완료 기준
 
-- [ ] 위 표의 모든 기능이 동작하고 단위 테스트·타입 검사·빌드가 통과한다.
-- [ ] 기존 기능(홈·퀴즈·템플릿·편집·미리보기·PNG·인쇄·JSON·오프라인·설정)이 회귀 없이 동작한다.
-- [ ] ego-browser 확인 내역과 배포 URL을 `docs/UPDATELOG.md`와 최종 보고에 남긴다.
-- [ ] E2E GitHub Actions 워크플로가 성공한다.
+- [x] 위 표의 모든 기능이 동작하고 단위 테스트·타입 검사·빌드가 통과한다.
+- [x] 기존 기능(홈·퀴즈·템플릿·편집·미리보기·PNG·인쇄·JSON·오프라인·설정)이 회귀 없이 동작한다.
+- [x] ego-browser 확인 내역과 배포 URL을 `docs/UPDATELOG.md`와 최종 보고에 남긴다.
+- [x] E2E GitHub Actions 워크플로가 성공한다.
