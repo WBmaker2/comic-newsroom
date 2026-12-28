@@ -95,7 +95,9 @@ self.addEventListener('fetch', (event) => {
           }
           return fresh;
         } catch {
-          const cached = (await cache.match(indexUrl)) || (await cache.match(new URL('./', self.registration.scope).href));
+          const cached =
+            (await cache.match(indexUrl, { ignoreVary: true })) ||
+            (await cache.match(new URL('./', self.registration.scope).href, { ignoreVary: true }));
           if (cached) return cached;
           return new Response('오프라인 상태예요. 앱을 한 번 연 뒤 다시 시도해 주세요.', {
             status: 503,
@@ -110,7 +112,9 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
-      const cached = await cache.match(request, { ignoreSearch: true });
+      // 빌드 미리보기 서버가 Vary: Origin을 붙여도 crossorigin 스크립트·스타일이
+      // 오프라인 캐시에서 빠지지 않도록 Vary 비교를 건너뛴다.
+      const cached = await cache.match(request, { ignoreSearch: true, ignoreVary: true });
       if (cached) return cached;
       try {
         return await fetch(request);

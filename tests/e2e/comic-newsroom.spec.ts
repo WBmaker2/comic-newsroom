@@ -161,7 +161,8 @@ test.describe('만화 신문 편집국 핵심 흐름', () => {
     expect(focusInsideInspector).toBe(true);
 
     // 배경 변경이 캔버스와 저장 대상에 반영된다
-    await page.locator('.panel-clip').first().click({ position: { x: 8, y: 8 } });
+    await page.locator('.panel-tag[data-panel-tag="0"]').click();
+    await expect(page.locator('.inspector-title')).toHaveText('칸 배경과 머리말');
     await page.getByTestId('bg-dots-cream').click();
     await expect(page.locator('.comic-svg--edit .panel-clip').first().locator('pattern')).toHaveCount(1);
 
@@ -295,7 +296,11 @@ test.describe('만화 신문 편집국 핵심 흐름', () => {
     await waitEditorReady(page);
     expect(await page.evaluate(() => location.hash)).toBe(editorHash);
     await expect(page.locator('.comic-svg--edit .comic-element')).toHaveCount(2);
-    await expect(page.locator('.comic-svg--edit .comic-element--bubble .block-text')).toContainText('다음 주에 다시 만나요');
+    await expect(page.locator('.comic-svg--edit .comic-element--bubble')).toHaveAttribute(
+      'aria-label',
+      /다음 주에 다시 만나요/,
+    );
+    await expect(page.locator('.comic-svg--edit .comic-element--bubble .block-text')).toContainText('다음 주에');
     expect(page.url()).toBe(editorUrl);
 
     // 홈 최근 작품 → 삭제 2차 확인(취소 후 유지, 확인 후 삭제)
