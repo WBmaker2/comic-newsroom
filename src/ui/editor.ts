@@ -304,6 +304,7 @@ export async function renderEditor(
     class: 'visually-hidden-file',
     tabindex: '-1',
     'aria-hidden': 'true',
+    'aria-label': '컷 카드 JSON 파일 선택',
     'data-testid': 'cut-card-file',
   }) as HTMLInputElement;
   dom.shell.appendChild(cutCardFileInput);

@@ -208,6 +208,7 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
     class: 'visually-hidden-file',
     tabindex: '-1',
     'aria-hidden': 'true',
+    'aria-label': '소식 팩 JSON 파일 선택',
     'data-testid': 'news-pack-file',
   }) as HTMLInputElement;
   const projectFile = el('input', {
@@ -216,6 +217,7 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
     class: 'visually-hidden-file',
     tabindex: '-1',
     'aria-hidden': 'true',
+    'aria-label': '프로젝트 JSON 파일 선택',
     'data-testid': 'project-file',
   }) as HTMLInputElement;
 

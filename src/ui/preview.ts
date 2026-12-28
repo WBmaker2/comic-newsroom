@@ -137,7 +137,7 @@ export function openPreviewModal(options: PreviewOptions): void {
     [icon('printer', 18), el('span', {}, 'A3 인쇄')],
   ) as HTMLButtonElement;
 
-  const paperNote = el('p', { class: 'helper-text preview-res-note' }, '인쇄 용지: A4 세로 (기본).');
+  const paperNote = el('p', { class: 'helper-text preview-paper-note' }, '인쇄 용지: A4 세로 (기본).');
 
   const pngBtn = el(
     'button',

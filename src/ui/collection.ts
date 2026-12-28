@@ -64,6 +64,7 @@ export function openCollectionModal(options: CollectionModalOptions): void {
     class: 'visually-hidden-file',
     tabindex: '-1',
     'aria-hidden': 'true',
+    'aria-label': '작품 묶음 JSON 파일 선택',
     'data-testid': 'collection-file',
   }) as HTMLInputElement;
   importInput.addEventListener('change', async () => {

@@ -115,6 +115,7 @@ export function openSettingsModal(ctx: SettingsContext): void {
     class: 'visually-hidden-file',
     tabindex: '-1',
     'aria-hidden': 'true',
+    'aria-label': '전체 백업 JSON 파일 선택',
     'data-testid': 'backup-file',
   }) as HTMLInputElement;
 

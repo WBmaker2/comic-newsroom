@@ -4687,7 +4687,8 @@ html[data-motion='reduce'] .btn-pulse::after {
   font-size: 0.66rem;
   opacity: 0.8;
 }
-.preview-res-note {
+.preview-res-note,
+.preview-paper-note {
   margin: 0 0 0.6rem;
 }
 .preview-gray-btn[aria-pressed='true'],

@@ -444,6 +444,7 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
     class: 'visually-hidden-file',
     tabindex: '-1',
     'aria-hidden': 'true',
+    'aria-label': '내 소식 팩 JSON 파일 선택',
     'data-testid': 'local-pack-file',
   }) as HTMLInputElement;
 

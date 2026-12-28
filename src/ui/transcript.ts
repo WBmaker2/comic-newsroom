@@ -94,7 +94,6 @@ export function openTranscriptModal(project: ComicProject, options: TranscriptMo
               const value = altInput.value.trim();
               savedAlt = value;
               options.onSaveAltText?.(value);
-              showToast(value ? '만화 설명글을 저장했어요.' : '자동 요약 설명으로 되돌렸어요.', 'success');
             },
           },
         },

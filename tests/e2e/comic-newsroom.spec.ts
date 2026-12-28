@@ -445,6 +445,14 @@ test.describe('만화 신문 편집국 핵심 흐름', () => {
     await tabUntilFocused(page, '[data-testid="choice-fact"]');
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('quiz-feedback')).toBeVisible();
+    const continueBtn = page.getByTestId('quiz-continue');
+    if (await continueBtn.isVisible().catch(() => false)) {
+      await tabUntilFocused(page, '[data-testid="quiz-continue"]');
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('quiz-feedback')).toBeHidden();
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('quiz-feedback')).toBeVisible();
+    }
     await tabUntilFocused(page, '[data-testid="quiz-next"]');
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('template-start')).toBeVisible();
@@ -911,7 +919,7 @@ test.describe('2차 개선 기능', () => {
     expect(lesson.rubric.length).toBeGreaterThan(0);
     await page.getByTestId('lesson-pack-file').setInputFiles(lessonPath);
     await page.getByTestId('confirm-ok').click();
-    await expect(page.locator('.toast', { hasText: '수업 팩' })).toBeVisible();
+    await expect(page.locator('.toast', { hasText: '적용했어요' })).toBeVisible();
   });
 
   test('18. 내 소식 추가 문항·수정·복제·팩 정보 저장', async ({ page }) => {

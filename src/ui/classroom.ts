@@ -380,6 +380,7 @@ export async function renderClassroom(container: HTMLElement, ctx: AppContext): 
     class: 'visually-hidden-file',
     tabindex: '-1',
     'aria-hidden': 'true',
+    'aria-label': '수업 팩 JSON 파일 선택',
     'data-testid': 'lesson-pack-file',
   }) as HTMLInputElement;
 
