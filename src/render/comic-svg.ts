@@ -6,6 +6,7 @@ import type {
   Panel,
   PanelSlot,
   TailDirection,
+  TruthTag,
 } from '../domain/types';
 import {
   CAPTION_PAD_X,
@@ -29,8 +30,10 @@ import {
   USABLE_BOX,
   elementPageBox,
   fitFontSize,
+  resolveBubbleTail,
 } from '../domain/layout';
 import { buildElementNames } from '../domain/elements';
+import { TRUTH_TAG_LABELS } from '../domain/labels';
 import { formatMastheadDate } from '../domain/news';
 import { getTemplate, slotsForTemplate } from '../domain/templates';
 import { renderFigureInto } from './figure';
@@ -41,6 +44,7 @@ import {
   ORANGE,
   PAPER,
   TEAL,
+  YELLOW,
   svgCircle,
   svgEl,
   svgLine,
@@ -61,6 +65,8 @@ export interface RenderGuides {
 export interface RenderComicOptions {
   mode?: 'edit' | 'final';
   selectedId?: string | null;
+  selectedIds?: string[];
+  highContrast?: boolean;
   activePanelId?: string | null;
   guides?: RenderGuides | null;
   asString?: boolean;
@@ -269,13 +275,17 @@ function renderBlockText(
   return svgEl('g', { class: 'block-text' }, [text]);
 }
 
-function renderBubbleContent(el: BubbleElement, slot: PanelSlot): SVGElement[] {
+function renderBubbleContent(
+  el: BubbleElement,
+  slot: PanelSlot,
+  tailDir: TailDirection,
+): SVGElement[] {
   const box = elementPageBox(el, slot);
   const { x, y, w, h, cx, cy } = box;
   const nodes: SVGElement[] = [];
 
   if (el.kind === 'thought') {
-    for (const c of thoughtCircles(x, y, w, h, el.tail)) nodes.push(c);
+    for (const c of thoughtCircles(x, y, w, h, tailDir)) nodes.push(c);
     const rx = Math.min(h * 0.46, 11);
     nodes.push(
       svgEl('rect', {
@@ -290,7 +300,7 @@ function renderBubbleContent(el: BubbleElement, slot: PanelSlot): SVGElement[] {
       }),
     );
   } else if (el.kind === 'shout') {
-    nodes.push(drawTailPolygon(tailGeometry(x, y, w, h, el.tail), true));
+    nodes.push(drawTailPolygon(tailGeometry(x, y, w, h, tailDir), true));
     nodes.push(
       svgEl('polygon', {
         points: burstPoints(cx, cy, w / 2, h / 2),
@@ -314,7 +324,7 @@ function renderBubbleContent(el: BubbleElement, slot: PanelSlot): SVGElement[] {
         'stroke-width': 0.8,
       }),
     );
-    const tail = tailGeometry(x, y, w, h, el.tail);
+    const tail = tailGeometry(x, y, w, h, tailDir);
     nodes.push(drawTailPolygon(tail, false));
     nodes.push(drawTailSides(tail));
   }
@@ -352,6 +362,7 @@ function renderCaptionContent(el: CaptionElement, slot: PanelSlot): SVGElement[]
 
 function renderElementGraphic(
   el: ComicElement,
+  panel: Panel,
   slot: PanelSlot,
   inEditor: boolean,
 ): { transform: string; box: ReturnType<typeof elementPageBox>; children: SVGElement[] } {
@@ -375,7 +386,8 @@ function renderElementGraphic(
   }
 
   if (el.type === 'bubble') {
-    children.push(...renderBubbleContent(el, slot));
+    const effectiveTail = resolveBubbleTail(el, panel, slot);
+    children.push(...renderBubbleContent(el, slot, effectiveTail));
   } else if (el.type === 'caption') {
     children.push(...renderCaptionContent(el, slot));
   } else if (el.type === 'figure') {
@@ -512,6 +524,52 @@ function renderMasthead(project: ComicProject): SVGGElement {
   return svgEl('g', { class: 'masthead' }, children);
 }
 
+function truthFlags(project: ComicProject): { fact: boolean; imagination: boolean } {
+  let fact = false;
+  let imagination = false;
+  for (const panel of project.panels) {
+    if (panel.truthTag === 'fact') fact = true;
+    if (panel.truthTag === 'imagination') imagination = true;
+    for (const el of panel.elements) {
+      if (el.truthTag === 'fact') fact = true;
+      if (el.truthTag === 'imagination') imagination = true;
+    }
+  }
+  return { fact, imagination };
+}
+
+function truthBadgeWidth(tag: TruthTag): number {
+  return measureText(TRUTH_TAG_LABELS[tag], 3.1) + 4.6;
+}
+
+/** 사실은 진한 채움, 상상은 흰 바탕+테두리로 흑백에서도 구분되게 그린다. */
+function renderTruthBadge(tag: TruthTag, x: number, y: number): SVGGElement {
+  const w = truthBadgeWidth(tag);
+  const h = 4.8;
+  const isFact = tag === 'fact';
+  return svgEl(
+    'g',
+    { class: `truth-badge truth-badge--${tag}`, 'data-truth-tag': tag },
+    [
+      svgRect(x, y, w, h, {
+        rx: 1.2,
+        fill: isFact ? '#0e5f5a' : PAPER,
+        stroke: isFact ? '#0e5f5a' : INK,
+        'stroke-width': isFact ? 0.4 : 0.55,
+      }),
+      svgTextEl(TRUTH_TAG_LABELS[tag], {
+        x: x + w / 2,
+        y: y + 3.45,
+        'text-anchor': 'middle',
+        'font-family': FONT_SANS,
+        'font-size': 3.1,
+        'font-weight': 800,
+        fill: isFact ? PAPER : INK,
+      }),
+    ],
+  );
+}
+
 function renderFooter(project: ComicProject): SVGGElement {
   const children: SVGElement[] = [];
   const { x, y, w } = FOOTER_BOX;
@@ -525,9 +583,47 @@ function renderFooter(project: ComicProject): SVGGElement {
   const badgeX = right - badgeW;
   const badgeY = y + 2.9;
 
+  // 사실/상상 범례(태그가 하나라도 있을 때만)
+  const flags = truthFlags(project);
+  const legendItems: TruthTag[] = [];
+  if (flags.fact) legendItems.push('fact');
+  if (flags.imagination) legendItems.push('imagination');
+  let legendLeft = badgeX;
+  if (legendItems.length) {
+    const font = 2.9;
+    const itemGap = 2.2;
+    const circleR = 1.1;
+    const symbolGap = 0.9;
+    const widths = legendItems.map(
+      (tag) => circleR * 2 + symbolGap + measureText(TRUTH_TAG_LABELS[tag], font),
+    );
+    const total = widths.reduce((sum, item) => sum + item, 0) + itemGap * (legendItems.length - 1);
+    legendLeft = badgeX - 3.2 - total;
+    let cursor = legendLeft;
+    const centerY = y + 6.45;
+    legendItems.forEach((tag, index) => {
+      if (tag === 'fact') {
+        children.push(svgCircle(cursor + circleR, centerY, circleR, { fill: INK, stroke: INK, 'stroke-width': 0.4 }));
+      } else {
+        children.push(svgCircle(cursor + circleR, centerY, circleR, { fill: PAPER, stroke: INK, 'stroke-width': 0.55 }));
+      }
+      children.push(
+        svgTextEl(TRUTH_TAG_LABELS[tag], {
+          x: cursor + circleR * 2 + symbolGap,
+          y: y + 7.4,
+          'font-family': FONT_SANS,
+          'font-size': font,
+          'font-weight': 700,
+          fill: INK,
+        }),
+      );
+      cursor += widths[index] + itemGap;
+    });
+  }
+
   const sourceText = `출처: ${project.newsItem.sourceLabel}`;
-  const sourceMaxW = Math.max(20, badgeX - x - 4);
-  const sourceFont = fitFontSize(sourceText, sourceMaxW, 4.0, 2.8);
+  const sourceMaxW = Math.max(20, legendLeft - x - (legendItems.length ? 3.5 : 4));
+  const sourceFont = fitFontSize(sourceText, sourceMaxW, 4.0, 2.4);
   children.push(
     svgTextEl(sourceText, {
       x,
@@ -599,15 +695,15 @@ function renderSelectionOverlay(
     ['sw', box.x, box.y + box.h],
     ['se', box.x + box.w, box.y + box.h],
   ];
-  const size = 3.4;
+  const size = 3.8;
   for (const [name, hx, hy] of handles) {
     children.push(
       svgEl('g', { class: 'sel-handle', 'data-handle': name }, [
         svgEl('rect', {
-          x: hx - 4.5,
-          y: hy - 4.5,
-          width: 9,
-          height: 9,
+          x: hx - 5.5,
+          y: hy - 5.5,
+          width: 11,
+          height: 11,
           fill: 'transparent',
           stroke: 'none',
         }),
@@ -626,14 +722,14 @@ function renderSelectionOverlay(
   children.push(
     svgLine(topX, topY, topX, rotY + 2.1, { stroke: SEL, 'stroke-width': 0.45 }),
     svgEl('g', { class: 'sel-handle sel-handle--rotate', 'data-handle': 'rotate' }, [
-      svgCircle(topX, rotY, 4.4, { fill: 'transparent', stroke: 'none' }),
-      svgCircle(topX, rotY, 2.2, {
+      svgCircle(topX, rotY, 5.2, { fill: 'transparent', stroke: 'none' }),
+      svgCircle(topX, rotY, 2.5, {
         fill: PAPER,
         stroke: SEL,
         'stroke-width': 0.65,
       }),
       svgPath(
-        `M${topX - 1.1} ${rotY + 0.3} A1.15 1.15 0 1 1 ${topX + 0.5} ${rotY + 0.95}`,
+        `M${topX - 1.25} ${rotY + 0.35} A1.3 1.3 0 1 1 ${topX + 0.55} ${rotY + 1.05}`,
         {
           fill: 'none',
           stroke: SEL,
@@ -661,6 +757,7 @@ function renderEditOverlays(
   project: ComicProject,
   slots: PanelSlot[],
   selectedId: string | null | undefined,
+  selectedIds: string[] | undefined,
   activePanelId: string | null | undefined,
   guides: RenderGuides | null | undefined,
 ): SVGGElement[] {
@@ -772,6 +869,16 @@ function renderEditOverlays(
             fill: active ? PAPER : INK,
             'pointer-events': 'none',
           }),
+          ...(panel.storyboard
+            ? [
+                svgCircle(slot.x + 2.4 + width + 1.5, slot.y + 5.1, 1.45, {
+                  fill: YELLOW,
+                  stroke: INK,
+                  'stroke-width': 0.45,
+                  class: 'panel-memo-dot',
+                }),
+              ]
+            : []),
         ],
       ),
     );
@@ -809,7 +916,37 @@ function renderEditOverlays(
     }
   }
 
-  // 4) 선택 요소 핸들
+  // 4) 함께 선택된 다른 요소 점선 박스
+  const extraIds = (selectedIds ?? []).filter((id) => id !== selectedId);
+  for (const extraId of extraIds) {
+    const panelIndex = project.panels.findIndex((p) => p.elements.some((el) => el.id === extraId));
+    const slot = slots[panelIndex];
+    const extra = panelIndex >= 0 ? project.panels[panelIndex].elements.find((el) => el.id === extraId) : undefined;
+    if (!slot || !extra) continue;
+    const box = elementPageBox(extra, slot);
+    const transform = `translate(${box.cx} ${box.cy}) rotate(${extra.rot}) translate(${-box.cx} ${-box.cy})`;
+    nodes.push(
+      svgEl(
+        'g',
+        { class: 'selection-extra', transform, 'aria-hidden': 'true', 'data-extra-id': extra.id },
+        [
+          svgEl('rect', {
+            x: box.x,
+            y: box.y,
+            width: box.w,
+            height: box.h,
+            fill: 'none',
+            stroke: SEL,
+            'stroke-width': 0.65,
+            'stroke-dasharray': '1.6 1.3',
+            'pointer-events': 'none',
+          }),
+        ],
+      ),
+    );
+  }
+
+  // 5) 주 선택 요소 핸들
   if (selectedId) {
     const panel = project.panels.find((p) => p.elements.some((el) => el.id === selectedId));
     if (panel) {
@@ -844,7 +981,7 @@ export function renderComicSvg(
     viewBox: `0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}`,
     width,
     height,
-    class: `comic-svg ${inEditor ? 'comic-svg--edit' : 'comic-svg--final'}`,
+    class: `comic-svg ${inEditor ? 'comic-svg--edit' : 'comic-svg--final'}${opts.highContrast ? ' comic-svg--high-contrast' : ''}`,
     'data-mode': mode,
     'data-template': project.templateId,
     preserveAspectRatio: 'xMidYMid meet',
@@ -890,6 +1027,7 @@ export function renderComicSvg(
       project,
       slots,
       opts.selectedId,
+      opts.selectedIds,
       opts.activePanelId,
       opts.guides,
     )) {
@@ -920,8 +1058,9 @@ function renderPanel(
   ];
 
   const sorted = [...panel.elements].sort((a, b) => a.z - b.z);
+  const badges: SVGElement[] = [];
   for (const el of sorted) {
-    const { transform, children } = renderElementGraphic(el, slot, inEditor);
+    const { transform, children } = renderElementGraphic(el, panel, slot, inEditor);
     const name = names.get(el.id) ?? '요소';
     const label = elementTranscript(el, name);
     clipChildren.push(
@@ -939,7 +1078,21 @@ function renderPanel(
         children,
       ),
     );
+    if (el.truthTag) {
+      const box = elementPageBox(el, slot);
+      const badgeW = truthBadgeWidth(el.truthTag);
+      const bx = Math.min(Math.max(slot.x + 0.8, box.x + 1.3), slot.x + slot.w - badgeW - 0.8);
+      const by = Math.min(Math.max(slot.y + 0.8, box.y + 1.3), slot.y + slot.h - 5.6);
+      badges.push(renderTruthBadge(el.truthTag, bx, by));
+    }
   }
+  if (panel.truthTag) {
+    const badgeW = truthBadgeWidth(panel.truthTag);
+    badges.push(
+      renderTruthBadge(panel.truthTag, slot.x + slot.w - badgeW - 2.4, slot.y + 2.4),
+    );
+  }
+  clipChildren.push(...badges);
 
   return svgEl(
     'g',

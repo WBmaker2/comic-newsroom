@@ -64,3 +64,30 @@ describe('History', () => {
     expect(history.canRedo).toBe(false);
   });
 });
+
+describe('History 라벨', () => {
+  it('push 라벨이 undo를 거쳐 redo까지 따라간다', () => {
+    const history = new History<string>(20);
+    history.push('s0', '요소 추가');
+    history.push('s1', '텍스트 입력');
+    expect(history.pastLabels).toEqual(['요소 추가', '텍스트 입력']);
+    expect(history.undo('s2')).toBe('s1');
+    expect(history.futureLabels).toEqual(['텍스트 입력']);
+    expect(history.undo('s1')).toBe('s0');
+    expect(history.futureLabels).toEqual(['텍스트 입력', '요소 추가']);
+    expect(history.redo('s0')).toBe('s1');
+    expect(history.pastLabels).toEqual(['요소 추가']);
+    expect(history.redo('s1')).toBe('s2');
+    expect(history.pastLabels).toEqual(['요소 추가', '텍스트 입력']);
+  });
+
+  it('라벨을 생략하면 기본 라벨을 쓰고 새 편집 시 redo 라벨도 비운다', () => {
+    const history = new History<string>(20);
+    history.push('a');
+    expect(history.pastLabels).toEqual(['편집']);
+    history.undo('b');
+    history.push('a', '새 편집');
+    expect(history.futureLabels).toEqual([]);
+    expect(history.pastLabels).toEqual(['새 편집']);
+  });
+});

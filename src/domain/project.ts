@@ -9,9 +9,11 @@ import type {
   NewsItem,
   Panel,
   PanelBackground,
+  PanelStoryboard,
   PropKind,
   TailDirection,
   TemplateId,
+  TruthTag,
 } from './types';
 import {
   BUBBLE_KINDS,
@@ -233,6 +235,35 @@ function readEnum<T extends string>(raw: unknown, allowed: readonly T[], label: 
   return raw as T;
 }
 
+function readOptionalTruthTag(raw: unknown, label: string): TruthTag | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  return readEnum<TruthTag>(raw, ['fact', 'imagination'], `${label}의 사실·상상 표시`);
+}
+
+function readStoryboard(raw: unknown, label: string): PanelStoryboard | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw)) invalid(`${label}의 스토리보드 메모 형식이 올바르지 않아요.`);
+  const fields: Array<keyof PanelStoryboard> = ['who', 'where', 'what', 'why'];
+  const result: PanelStoryboard = { who: '', where: '', what: '', why: '' };
+  let hasAny = false;
+  for (const field of fields) {
+    const value = raw[field];
+    if (value !== undefined && value !== null && typeof value !== 'string') {
+      invalid(`${label}의 스토리보드 메모는 문자열이어야 해요.`);
+    }
+    const cleaned = cleanText(typeof value === 'string' ? value : '', 40);
+    if (codePointLength(cleanText(typeof value === 'string' ? value : '', 500)) > 40) {
+      invalid(`${label}의 스토리보드 메모는 항목마다 40자 이하여야 해요.`);
+    }
+    if (containsPersonalPattern(cleaned)) {
+      invalid(`${label}의 스토리보드 메모에 연락처나 이메일처럼 개인정보로 보이는 내용이 있어요.`);
+    }
+    result[field] = cleaned;
+    if (cleaned) hasAny = true;
+  }
+  return hasAny ? result : undefined;
+}
+
 function readElement(raw: unknown, label: string): ComicElement {
   if (!isRecord(raw)) invalid(`${label} 형식이 올바르지 않아요.`);
   const id = readId(raw.id, `${label} ID`);
@@ -275,6 +306,7 @@ function readElement(raw: unknown, label: string): ComicElement {
   }
   nums.z = raw.z;
 
+  const truthTag = readOptionalTruthTag(raw.truthTag, label);
   const base = {
     id,
     x: nums.x,
@@ -284,6 +316,7 @@ function readElement(raw: unknown, label: string): ComicElement {
     rot: nums.rot,
     z: nums.z,
     ...(raw.flipX === true ? { flipX: true } : {}),
+    ...(truthTag ? { truthTag } : {}),
   };
 
   if (type === 'figure') {
@@ -299,6 +332,9 @@ function readElement(raw: unknown, label: string): ComicElement {
     if (raw.vertical !== undefined && typeof raw.vertical !== 'boolean') {
       invalid(`${label}의 세로쓰기 값이 올바르지 않아요.`);
     }
+    if (raw.autoTail !== undefined && typeof raw.autoTail !== 'boolean') {
+      invalid(`${label}의 꼬리 자동 맞춤 값이 올바르지 않아요.`);
+    }
     return {
       ...base,
       type,
@@ -307,6 +343,7 @@ function readElement(raw: unknown, label: string): ComicElement {
       text,
       fontSize,
       ...(raw.vertical === true ? { vertical: true } : {}),
+      ...(raw.autoTail === true ? { autoTail: true } : {}),
     };
   }
   if (type === 'caption') {
@@ -333,6 +370,42 @@ function readElement(raw: unknown, label: string): ComicElement {
   }
   const kind = readEnum<EffectKind>(raw.kind, EFFECT_ORDER, `${label}의 효과`);
   return { ...base, type, kind };
+}
+
+/** 칸 하나(배경·요소·사실/상상 표시·스토리보드)를 검증한다. 컷 카드 가져오기에서도 쓴다. */
+export function validatePanelData(
+  rawPanel: unknown,
+  panelIndex = 0,
+  seenElementIds?: Set<string>,
+): Panel {
+  if (!isRecord(rawPanel)) invalid(`${panelIndex + 1}번째 칸이 올바르지 않아요.`);
+  const panelId = readId(rawPanel.id, `${panelIndex + 1}번째 칸 ID`);
+  const background = readPanelBackground(rawPanel.background);
+  if (!Array.isArray(rawPanel.elements)) invalid(`${panelIndex + 1}번째 칸의 요소 목록이 없어요.`);
+  if (rawPanel.elements.length > MAX_ELEMENTS_PER_PANEL) {
+    invalid(`한 칸에는 요소를 ${MAX_ELEMENTS_PER_PANEL}개까지 넣을 수 있어요.`);
+  }
+  const localIds = new Set<string>();
+  const elements = rawPanel.elements.map((rawEl, elIndex) => {
+    const element = readElement(rawEl, `${panelIndex + 1}번째 칸 ${elIndex + 1}번째 요소`);
+    if (localIds.has(element.id)) invalid(`요소 ID가 중복되었어요: ${element.id}`);
+    localIds.add(element.id);
+    if (seenElementIds) {
+      if (seenElementIds.has(element.id)) invalid(`요소 ID가 중복되었어요: ${element.id}`);
+      seenElementIds.add(element.id);
+    }
+    return element;
+  });
+  const normalized = sortElementsByZ(elements).map((el, index) => ({ ...el, z: index }));
+  const truthTag = readOptionalTruthTag(rawPanel.truthTag, `${panelIndex + 1}번째 칸`);
+  const storyboard = readStoryboard(rawPanel.storyboard, `${panelIndex + 1}번째 칸`);
+  return {
+    id: panelId,
+    background,
+    elements: normalized,
+    ...(truthTag ? { truthTag } : {}),
+    ...(storyboard ? { storyboard } : {}),
+  };
 }
 
 /** 저장·가져오기용 프로젝트 전체 검증. 하나라도 잘못되면 ValidationError를 던진다. */
@@ -402,29 +475,15 @@ export function validateComicProject(raw: unknown): ComicProject {
   const panelIds = new Set<string>();
   const elementIds = new Set<string>();
   let totalElements = 0;
-
   const panels: Panel[] = raw.panels.map((rawPanel, panelIndex) => {
-    if (!isRecord(rawPanel)) invalid(`${panelIndex + 1}번째 칸이 올바르지 않아요.`);
-    const panelId = readId(rawPanel.id, `${panelIndex + 1}번째 칸 ID`);
-    if (panelIds.has(panelId)) invalid(`칸 ID가 중복되었어요: ${panelId}`);
-    panelIds.add(panelId);
-    const background = readPanelBackground(rawPanel.background);
-    if (!Array.isArray(rawPanel.elements)) invalid(`${panelIndex + 1}번째 칸의 요소 목록이 없어요.`);
-    if (rawPanel.elements.length > MAX_ELEMENTS_PER_PANEL) {
-      invalid(`한 칸에는 요소를 ${MAX_ELEMENTS_PER_PANEL}개까지 넣을 수 있어요.`);
-    }
-    totalElements += rawPanel.elements.length;
+    const panel = validatePanelData(rawPanel, panelIndex, elementIds);
+    if (panelIds.has(panel.id)) invalid(`칸 ID가 중복되었어요: ${panel.id}`);
+    panelIds.add(panel.id);
+    totalElements += panel.elements.length;
     if (totalElements > MAX_ELEMENTS_TOTAL) {
       invalid(`한 만화에는 요소를 모두 ${MAX_ELEMENTS_TOTAL}개까지 넣을 수 있어요.`);
     }
-    const elements = rawPanel.elements.map((rawEl, elIndex) => {
-      const element = readElement(rawEl, `${panelIndex + 1}번째 칸 ${elIndex + 1}번째 요소`);
-      if (elementIds.has(element.id)) invalid(`요소 ID가 중복되었어요: ${element.id}`);
-      elementIds.add(element.id);
-      return element;
-    });
-    const normalized = sortElementsByZ(elements).map((el, index) => ({ ...el, z: index }));
-    return { id: panelId, background, elements: normalized };
+    return panel;
   });
 
   if (typeof raw.createdAt !== 'number' || !Number.isFinite(raw.createdAt) || raw.createdAt <= 0) {
@@ -468,5 +527,53 @@ export function oldestProjectToEvict(
   const sorted = sortProjectsByUpdatedAt(projects);
   return sorted[sorted.length - 1] ?? null;
 }
+
+/**
+ * 템플릿을 바꾸면서 기존 칸·요소를 최대한 유지한다.
+ * 칸이 줄면 남는 칸의 요소를 마지막 칸 뒤에 모으고(40개 초과 시 오류), 늘면 빈 칸을 추가한다.
+ */
+export function changeTemplateWithElements(
+  project: ComicProject,
+  templateId: TemplateId,
+): ComicProject {
+  if (!isTemplateId(templateId)) {
+    throw new ValidationError('프로젝트 파일이 올바르지 않아요: 템플릿 종류가 올바르지 않아요.');
+  }
+  if (project.templateId === templateId) return project;
+  const targetSlots = slotsForTemplate(templateId);
+  const targetCount = targetSlots.length;
+  const oldCount = project.panels.length;
+
+  if (targetCount >= oldCount) {
+    const added: Panel[] = [];
+    for (let i = oldCount; i < targetCount; i += 1) {
+      added.push({ id: newId(), background: 'white', elements: [] });
+    }
+    return { ...project, templateId, panels: [...project.panels, ...added] };
+  }
+
+  const kept = project.panels.slice(0, targetCount).map((panel) => ({
+    ...panel,
+    elements: [...panel.elements],
+  }));
+  const overflow = project.panels.slice(targetCount).flatMap((panel) => panel.elements);
+  if (overflow.length) {
+    const last = kept[targetCount - 1];
+    if (last.elements.length + overflow.length > MAX_ELEMENTS_PER_PANEL) {
+      throw new ValidationError(
+        `템플릿을 바꾸면 마지막 칸에 요소가 ${MAX_ELEMENTS_PER_PANEL}개를 넘어요. 마지막 칸의 요소를 줄이거나 다른 템플릿을 골라 주세요.`,
+      );
+    }
+    const combined = [...last.elements, ...overflow];
+    kept[targetCount - 1] = {
+      ...last,
+      elements: combined
+        .sort((a, b) => a.z - b.z)
+        .map((element, index) => clampToPanel({ ...element, z: index })),
+    };
+  }
+  return { ...project, templateId, panels: kept };
+}
+
 
 export { newId };

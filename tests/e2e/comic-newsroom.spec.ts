@@ -521,3 +521,231 @@ test.describe('320px 모바일과 모션 줄이기', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 });
+
+test.describe('2차 개선 기능', () => {
+  test('12. 템플릿 변경·스토리보드·사실/상상·편집 기록·미리보기 옵션·글로 보기', async ({ page }) => {
+    await openNewProject(page);
+    await addFromToolbar(page, 'figure', 'add-figure-stand');
+    await addFromToolbar(page, 'bubble', 'add-bubble-speech');
+    await page.getByTestId('bubble-text').fill('오늘 급식실에 새로운 채식 메뉴가 두 가지나 늘어났대요! 친구들과 함께 먹어 보고 이야기해 봐요.');
+    await expect(page.getByTestId('bubble-auto-tail')).toBeChecked();
+    await page.getByTestId('truth-fact').click();
+
+    // 두 번째 칸에 사실/상상 표시
+    await page.locator('.comic-svg--edit .panel-clip').nth(1).click({ position: { x: 50, y: 50 } });
+    await expect(page.locator('.inspector-title')).toHaveText('칸 배경과 머리말');
+    await page.getByTestId('panel-truth-imagination').click();
+
+    // 스토리보드 메모
+    await page.getByTestId('tool-more').click();
+    await page.getByTestId('more-storyboard').click();
+    await page.getByTestId('storyboard-0-who').fill('급식실 친구들');
+    await page.getByTestId('storyboard-0-why').fill('새 메뉴가 궁금해서');
+    await page.getByTestId('storyboard-save').click();
+    await expect(page.locator('.comic-svg--edit .panel-memo-dot')).toHaveCount(1);
+
+    // 템플릿을 6컷으로 변경
+    await page.getByTestId('more-template').click();
+    await page.locator('label.template-option', { has: page.getByTestId('template-change-six-grid') }).click();
+    await expect(page.locator('.template-change-summary')).toContainText('빈 칸 2개');
+    await page.getByTestId('template-change-apply').click();
+    await expect(page.locator('.comic-svg--edit .panel')).toHaveCount(6);
+    await expect(page.locator('.comic-svg--edit .comic-element')).toHaveCount(2);
+    await expect(page.locator('.comic-svg--edit .truth-badge')).toHaveCount(2);
+    await expect(page.locator('.comic-svg--edit .panel-memo-dot')).toHaveCount(1);
+
+    // 편집 기록에서 한 단계 되돌리기 → 다시 실행
+    await page.getByTestId('history-open').click();
+    await expect(page.locator('.history-item').first()).toContainText('템플릿 변경');
+    await page.getByTestId('history-jump-1').click();
+    await expect(page.locator('.comic-svg--edit .panel')).toHaveCount(4);
+    await page.getByTestId('redo').click();
+    await expect(page.locator('.comic-svg--edit .panel')).toHaveCount(6);
+
+    // 미리보기: 범례·300dpi·흑백·글로 보기
+    await page.getByTestId('preview-open').click();
+    const frame = page.getByTestId('preview-frame');
+    await expect(frame.locator('.truth-badge')).toHaveCount(2);
+    await expect(frame.locator('.source-strip')).toContainText('사실');
+    await expect(frame.locator('.source-strip')).toContainText('상상');
+    await page.getByTestId('png-res-300').click();
+    await expect(page.locator('.preview-res-note')).toContainText('2480×3508');
+    await page.getByTestId('preview-grayscale').click();
+    await expect(frame).toHaveClass(/is-grayscale/);
+    await page.getByTestId('preview-transcript').click();
+    await expect(page.getByTestId('transcript-text')).toContainText('급식실');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('transcript-text')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(frame).toBeHidden();
+  });
+
+  test('13. 다중 선택·정렬·그룹 이동·복사/붙여넣기·삭제와 되돌리기', async ({ page }) => {
+    await openNewProject(page);
+    await addFromToolbar(page, 'figure', 'add-figure-stand');
+    await addFromToolbar(page, 'figure', 'add-figure-point');
+    await addFromToolbar(page, 'prop', 'add-prop-tree');
+
+    // 요소 목록에서 Shift+클릭으로 3개 선택
+    await page.locator('.element-option', { hasText: '스틱맨 1' }).click();
+    await page.locator('.element-option', { hasText: '스틱맨 2' }).click({ modifiers: ['Shift'] });
+    await page.locator('.element-option', { hasText: '소품 1' }).click({ modifiers: ['Shift'] });
+    await expect(page.locator('.inspector-head .eyebrow')).toContainText('3개 선택');
+    await expect(page.locator('.selection-extra')).toHaveCount(2);
+
+    // 위쪽 정렬 → 세 요소의 Y가 같아진다
+    await page.getByTestId('align-top').click();
+    const treeY = await page.getByTestId('geometry-y').inputValue();
+    await page.locator('.element-option', { hasText: '스틱맨 1' }).click();
+    expect(await page.getByTestId('geometry-y').inputValue()).toBe(treeY);
+
+    // Ctrl/⌘+A로 다시 전체 선택 후 방향키 그룹 이동
+    await page.keyboard.press('ControlOrMeta+a');
+    await expect(page.locator('.inspector-head .eyebrow')).toContainText('3개 선택');
+    const before = await page
+      .locator('.comic-svg--edit .comic-element')
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('transform')));
+    await page.keyboard.press('ArrowRight');
+    await expect
+      .poll(async () =>
+        page
+          .locator('.comic-svg--edit .comic-element')
+          .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('transform'))),
+      )
+      .not.toEqual(before);
+
+    // 복사 → 두 번째 칸에 붙여넣기
+    await page.keyboard.press('ControlOrMeta+c');
+    await page.locator('.comic-svg--edit .panel-clip').nth(1).click({ position: { x: 30, y: 30 } });
+    await expect(page.locator('.rail-panel-chip')).toHaveText('2번째 칸');
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect(page.locator('.comic-svg--edit .panel').nth(1).locator('.comic-element')).toHaveCount(3);
+    await expect(page.locator('.comic-svg--edit .comic-element')).toHaveCount(6);
+
+    // 묶음 삭제 → 되돌리기
+    await page.getByTestId('element-delete').click();
+    await expect(page.locator('.comic-svg--edit .comic-element')).toHaveCount(3);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(page.locator('.comic-svg--edit .comic-element')).toHaveCount(6);
+  });
+
+  test('14. 복원 지점·고대비 설정·전체 백업 내보내기와 복원', async ({ page }) => {
+    await openNewProject(page);
+    await addFromToolbar(page, 'figure', 'add-figure-stand');
+    await addFromToolbar(page, 'prop', 'add-prop-tree');
+    await waitSaved(page);
+
+    await page.getByTestId('snapshots-open').click();
+    await expect(page.locator('.snapshot-item')).toHaveCount(1);
+    await page.getByTestId('snapshot-save-now').click();
+    await expect(page.locator('.snapshot-item')).toHaveCount(2);
+    await page.getByTestId('snapshot-restore-1').click();
+    await page.getByTestId('confirm-ok').click();
+    await expect(page.locator('.modal')).toHaveCount(0);
+
+    await page.getByTestId('editor-home').click();
+    await expect(page.locator('.project-card')).toHaveCount(1);
+    await page.getByTestId('open-settings').click();
+    await page.locator('label[for="setting-high-contrast"]').click();
+    await expect.poll(async () => page.evaluate(() => document.documentElement.dataset.contrast)).toBe('high');
+
+    const backupDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('backup-export').click();
+    const backupDownload = await backupDownloadPromise;
+    expect(backupDownload.suggestedFilename()).toMatch(/^comic-newsroom-backup_\d{8}\.json$/);
+    const backupPath = test.info().outputPath('backup.json');
+    await backupDownload.saveAs(backupPath);
+    const backup = JSON.parse(await readFile(backupPath, 'utf8'));
+    expect(backup.format).toBe('comic-newsroom-backup');
+    expect(backup.projects).toHaveLength(1);
+    expect(backup.settings.highContrast).toBe(true);
+    await page.keyboard.press('Escape');
+
+    // 작품을 지운 뒤 백업으로 복원
+    const projectId = await page.locator('.project-card').getAttribute('data-project-id');
+    await page.getByTestId(`delete-project-${projectId}`).click();
+    await page.getByTestId('confirm-ok').click();
+    await expect(page.locator('.project-card')).toHaveCount(0);
+
+    await page.getByTestId('open-settings').click();
+    await page.getByTestId('backup-file').setInputFiles(backupPath);
+    await expect(page.locator('.modal-title', { hasText: '백업으로 이 기기의 데이터를 바꿀까요?' })).toBeVisible();
+    await page.getByTestId('confirm-ok').click();
+    await expect(page.locator('.project-card')).toHaveCount(1);
+    await expect(page.locator('.recent-empty')).toHaveCount(0);
+  });
+
+  test('15. 컷 카드 내보내기·가져오기, 집중 모드, 학급 벽보·현수막·피드백 카드 인쇄', async ({ page }) => {
+    await openNewProject(page);
+    await addFromToolbar(page, 'figure', 'add-figure-stand');
+    await addFromToolbar(page, 'prop', 'add-prop-tree');
+
+    // 선택 해제 → 1번째 칸 배경 설정에서 상상 표시를 붙인다
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.inspector-title')).toHaveText('칸 배경과 머리말');
+    await page.getByTestId('panel-truth-imagination').click();
+    await expect(page.locator('.comic-svg--edit .truth-badge')).toHaveCount(1);
+
+    // 1번째 칸을 컷 카드로 내보내기
+    const cutDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('export-cut-card').click();
+    const cutDownload = await cutDownloadPromise;
+    expect(cutDownload.suggestedFilename()).toMatch(/^comic-newsroom-cut_\d{8}_1컷\.json$/);
+    const cutPath = test.info().outputPath('cut.json');
+    await cutDownload.saveAs(cutPath);
+    const cut = JSON.parse(await readFile(cutPath, 'utf8'));
+    expect(cut.format).toBe('comic-newsroom-cut');
+    expect(cut.panel.truthTag).toBe('imagination');
+    expect(cut.panel.elements).toHaveLength(2);
+
+    // PageDown 두 번으로 3번째 칸 이동 후 컷 카드 가져오기
+    await page.keyboard.press('PageDown');
+    await page.keyboard.press('PageDown');
+    await expect(page.locator('.rail-panel-chip')).toHaveText('3번째 칸');
+    await page.getByTestId('cut-card-file').setInputFiles(cutPath);
+    await expect(page.locator('.comic-svg--edit .panel').nth(2).locator('.comic-element')).toHaveCount(2);
+    await expect(page.locator('.comic-svg--edit .panel').nth(2).locator('.truth-badge')).toHaveCount(1);
+    await expect(page.locator('.comic-svg--edit .panel').nth(0).locator('.comic-element')).toHaveCount(2);
+
+    // 집중 모드 켜기/끄기
+    await page.getByTestId('focus-mode-toggle').click();
+    await expect(page.locator('.editor-shell')).toHaveClass(/is-focus-mode/);
+    await expect(page.locator('.tools-panel')).toBeHidden();
+    await page.getByTestId('focus-mode-toggle').click();
+    await expect(page.locator('.editor-shell')).not.toHaveClass(/is-focus-mode/);
+    await expect(page.locator('.tools-panel')).toBeVisible();
+
+    // 학급 벽보 배치·가이드 인쇄·현수막·피드백 카드
+    await page.goto('/#/classroom');
+    await expect(page.locator('.class-flow-list')).toBeVisible();
+    await page.getByTestId('wall-layout-2x1').click();
+    await expect(page.locator('.wall-sheet')).toHaveCount(2);
+    await expect(page.locator('.wall-diagram')).toHaveClass(/wall-diagram--cols-2/);
+    await page.getByTestId('wall-layout-3x2').click();
+    await expect(page.locator('.wall-sheet')).toHaveCount(6);
+    await expect(page.locator('.wall-diagram')).toHaveClass(/wall-diagram--cols-3/);
+
+    await page.evaluate(() => {
+      (window as unknown as { __printed: number; print: () => void }).__printed = 0;
+      (window as unknown as { print: () => void }).print = () => {
+        (window as unknown as { __printed: number }).__printed += 1;
+      };
+    });
+    await page.getByTestId('print-wall-guide').click();
+    await expect(page.locator('#print-root[data-print-kind="wall-guide"] svg')).toHaveCount(1);
+    expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(1);
+
+    await page.getByTestId('open-banner-modal').click();
+    await page.getByTestId('banner-title-input').fill('5학년 2반 만화 신문');
+    await page.getByTestId('banner-print').click();
+    await expect(page.locator('#print-root[data-print-kind="wall-banner"] svg')).toHaveCount(1);
+    await expect(page.locator('.modal')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(2);
+
+    await page.getByTestId('print-feedback-cards').click();
+    const feedbackPrint = page.locator('#print-root[data-print-kind="feedback-cards"] svg');
+    await expect(feedbackPrint).toHaveCount(1);
+    await expect(feedbackPrint).toContainText('칭찬 한 가지');
+    expect(await page.evaluate(() => (window as unknown as { __printed: number }).__printed)).toBe(3);
+  });
+});

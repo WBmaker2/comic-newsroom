@@ -217,3 +217,10 @@ export const CHECK_ANSWER_LABELS = {
   fact: '사실',
   opinion: '의견',
 } as const;
+
+export const TRUTH_TAG_LABELS = {
+  fact: '사실',
+  imagination: '상상',
+} as const;
+
+export const TRUTH_TAG_ORDER: Array<'fact' | 'imagination'> = ['fact', 'imagination'];

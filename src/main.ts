@@ -120,12 +120,50 @@ function scheduleRoute(): void {
 
 startRouter(() => scheduleRoute());
 
+function showUpdateBanner(): void {
+  if (document.getElementById('update-banner')) return;
+  const banner = document.createElement('div');
+  banner.id = 'update-banner';
+  banner.className = 'update-banner';
+  banner.setAttribute('role', 'status');
+  const text = document.createElement('span');
+  text.textContent = '새 버전이 준비됐어요. 새로고침하면 최신 기능을 쓸 수 있어요.';
+  const reload = document.createElement('button');
+  reload.type = 'button';
+  reload.className = 'btn btn--accent btn--sm';
+  reload.textContent = '새로고침';
+  reload.addEventListener('click', () => window.location.reload());
+  const dismiss = document.createElement('button');
+  dismiss.type = 'button';
+  dismiss.className = 'btn btn--ghost btn--icon btn--sm';
+  dismiss.setAttribute('aria-label', '새 버전 안내 닫기');
+  dismiss.textContent = '×';
+  dismiss.addEventListener('click', () => banner.remove());
+  banner.append(text, reload, dismiss);
+  document.body.appendChild(banner);
+}
+
 // 서비스 워커는 프로덕션 빌드에서만 등록한다(개발 중 HMR 캐시 충돌 방지).
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     const swUrl = new URL('sw.js', document.baseURI);
-    navigator.serviceWorker.register(swUrl).catch((error: unknown) => {
-      console.warn('오프라인 캐시를 준비하지 못했어요.', error);
+    let seenController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!seenController) {
+        seenController = true;
+        return;
+      }
+      showUpdateBanner();
     });
+    navigator.serviceWorker
+      .register(swUrl)
+      .then((registration) => {
+        window.setInterval(() => {
+          registration.update().catch(() => undefined);
+        }, 30 * 60 * 1000);
+      })
+      .catch((error: unknown) => {
+        console.warn('오프라인 캐시를 준비하지 못했어요.', error);
+      });
   });
 }

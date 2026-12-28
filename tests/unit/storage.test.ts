@@ -145,12 +145,13 @@ describe('설정 저장소(localStorage)', () => {
   it('기본값을 돌려주고 저장한 값을 읽는다', () => {
     const storage = new MemoryStorage() as unknown as Storage;
     expect(loadSettings(storage)).toEqual(DEFAULT_SETTINGS);
-    saveSettings({ fontSize: 'large', reducedMotion: true, lastProjectId: 'p1' }, storage);
+    saveSettings({ fontSize: 'large', reducedMotion: true, lastProjectId: 'p1', highContrast: true }, storage);
     expect(storage.getItem(SETTINGS_KEY)).toContain('"fontSize":"large"');
     expect(loadSettings(storage)).toEqual({
       fontSize: 'large',
       reducedMotion: true,
       lastProjectId: 'p1',
+      highContrast: true,
     });
   });
 
@@ -163,11 +164,12 @@ describe('설정 저장소(localStorage)', () => {
       fontSize: 'normal',
       reducedMotion: false,
       lastProjectId: null,
+      highContrast: false,
     });
     expect(sanitizeSettings(null)).toEqual(DEFAULT_SETTINGS);
     expect(
-      sanitizeSettings({ fontSize: 'xlarge', reducedMotion: true, lastProjectId: 'ok' }),
-    ).toEqual({ fontSize: 'xlarge', reducedMotion: true, lastProjectId: 'ok' });
+      sanitizeSettings({ fontSize: 'xlarge', reducedMotion: true, lastProjectId: 'ok', highContrast: true }),
+    ).toEqual({ fontSize: 'xlarge', reducedMotion: true, lastProjectId: 'ok', highContrast: true });
   });
 
   it('저장소가 없어도 기본값으로 동작한다', () => {

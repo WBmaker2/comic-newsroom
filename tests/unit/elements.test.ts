@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   MAX_ELEMENTS_PER_PANEL,
   MAX_ELEMENTS_TOTAL,
+  alignElements,
+  distributeElements,
+  duplicateElements,
+  findFreePlacement,
+  pasteElements,
   backgroundKey,
   buildElementNames,
   clampToPanel,
@@ -227,5 +232,120 @@ describe('배경 키', () => {
       expect(parseBackgroundKey(option.key)).toEqual(option.value);
     }
     expect(parseBackgroundKey('unknown')).toBe('white');
+  });
+});
+
+describe('자동 배치·다중 선택 도우미', () => {
+  const slot = slotsForTemplate('four-grid')[0];
+  const make = (id: string, x: number, y: number, w = 20, h = 20) => ({
+    ...createElement('prop', { kind: 'tree' }, slot),
+    id,
+    x,
+    y,
+    w,
+    h,
+    z: 0,
+  });
+
+  it('findFreePlacement는 기존 요소와 겹치지 않는 자리를 고른다', () => {
+    const panel = makePanel([
+      { ...make('a', 0, 0, 30, 30), z: 0 },
+      { ...make('b', 70, 70, 30, 30), z: 1 },
+    ]);
+    const spot = findFreePlacement(panel, slot, { w: 20, h: 20 }, { x: 2, y: 2 });
+    const candidate = { x: spot.x, y: spot.y, w: 20, h: 20 };
+    const overlap = panel.elements.some((el) => {
+      const dx = Math.min(candidate.x + candidate.w, el.x + el.w) - Math.max(candidate.x, el.x);
+      const dy = Math.min(candidate.y + candidate.h, el.y + el.h) - Math.max(candidate.y, el.y);
+      return dx > 0.01 && dy > 0.01;
+    });
+    expect(overlap).toBe(false);
+    expect(spot.x + 20).toBeLessThanOrEqual(100);
+    expect(spot.y + 20).toBeLessThanOrEqual(100);
+  });
+
+  it('빈 칸에서는 원하는 위치를 그대로 쓴다', () => {
+    const spot = findFreePlacement(makePanel([]), slot, { w: 20, h: 20 }, { x: 12, y: 34 });
+    expect(spot).toEqual({ x: 12, y: 34 });
+  });
+
+  it('duplicateElements는 여러 요소에 새 ID를 붙이고 z를 이어 준다', () => {
+    const panel = makePanel([
+      { ...make('a', 10, 10), z: 0 },
+      { ...make('b', 40, 10), z: 1 },
+      { ...make('c', 70, 10), z: 2 },
+    ]);
+    const result = duplicateElements(panel, ['a', 'c'], slot);
+    expect(result).not.toBeNull();
+    if (!result) return;
+    expect(result.elements).toHaveLength(2);
+    expect(result.elements[0].id).not.toBe('a');
+    expect(result.elements[1].id).not.toBe('c');
+    expect(result.elements[0].id).not.toBe(result.elements[1].id);
+    expect(result.elements.map((el) => el.z)).toEqual([3, 4]);
+    expect(result.panel.elements).toHaveLength(5);
+    expect(duplicateElements(panel, ['missing'], slot)).toBeNull();
+  });
+
+  it('pasteElements는 새 ID와 겹치지 않는 자리로 붙여 넣고 40개 상한을 지킨다', () => {
+    const panel = makePanel([{ ...make('a', 10, 10, 30, 30), z: 0 }]);
+    const copied = [{ ...make('copy', 12, 12, 20, 20), text: undefined } as unknown as ComicElement];
+    const pasted = pasteElements(panel, copied, slot);
+    expect(pasted).not.toBeNull();
+    if (!pasted) return;
+    expect(pasted.elements).toHaveLength(2);
+    expect(pasted.elements[1].id).not.toBe(copied[0].id);
+    expect(pasted.elements[1].z).toBe(1);
+    expect(pasted.elements[1].x + pasted.elements[1].w).toBeLessThanOrEqual(100);
+
+    const full = makePanel(
+      Array.from({ length: 40 }, (_, i) => ({ ...make(`p${i}`, 0, 0, 5, 5), z: i })),
+    );
+    expect(pasteElements(full, copied, slot)).toBeNull();
+  });
+
+  it('alignElements는 2개 이상을 왼쪽·가운데·오른쪽·위·중간·아래로 정렬한다', () => {
+    const elements = [
+      { ...make('a', 10, 20, 20, 10), z: 0 },
+      { ...make('b', 50, 60, 30, 20), z: 1 },
+      { ...make('c', 80, 40, 10, 30), z: 2 },
+    ];
+    const byId = (list: ComicElement[], id: string) => list.find((el) => el.id === id) as ComicElement;
+    expect(byId(alignElements(elements, ['a', 'b', 'c'], 'left'), 'c').x).toBe(10);
+    expect(byId(alignElements(elements, ['a', 'b', 'c'], 'right'), 'a').x).toBe(70);
+    const centered = alignElements(elements, ['a', 'b', 'c'], 'centerX');
+    expect(byId(centered, 'a').x + 10).toBeCloseTo(byId(centered, 'b').x + 15, 5);
+    expect(byId(centered, 'c').x + 5).toBeCloseTo(byId(centered, 'b').x + 15, 5);
+    expect(byId(alignElements(elements, ['a', 'b', 'c'], 'top'), 'b').y).toBe(20);
+    expect(byId(alignElements(elements, ['a', 'b', 'c'], 'bottom'), 'a').y).toBe(70);
+    const middle = alignElements(elements, ['a', 'b', 'c'], 'centerY');
+    expect(byId(middle, 'a').y + 5).toBeCloseTo(byId(middle, 'b').y + 10, 5);
+    // 2개 미만이면 원본 그대로
+    expect(alignElements(elements, ['a'], 'left')).toBe(elements);
+  });
+
+  it('distributeElements는 3개 이상을 같은 간격으로 배치한다', () => {
+    const elements = [
+      { ...make('a', 10, 10, 20, 20), z: 0 },
+      { ...make('b', 20, 50, 10, 10), z: 1 },
+      { ...make('c', 80, 80, 10, 10), z: 2 },
+    ];
+    const result = distributeElements(elements, ['a', 'b', 'c'], 'x');
+    const a = result.find((el) => el.id === 'a') as ComicElement;
+    const b = result.find((el) => el.id === 'b') as ComicElement;
+    const c = result.find((el) => el.id === 'c') as ComicElement;
+    expect(a.x).toBe(10);
+    expect(c.x).toBe(80);
+    expect(b.x - (a.x + a.w)).toBeCloseTo(c.x - (b.x + b.w), 5);
+    // 2개면 변화 없음
+    expect(distributeElements(elements, ['a', 'b'], 'x')).toBe(elements);
+  });
+
+  it('도구에서 만든 말풍선은 autoTail 요청을 보존한다', () => {
+    const auto = createElement('bubble', { kind: 'speech', autoTail: true });
+    expect(auto.type).toBe('bubble');
+    if (auto.type === 'bubble') expect(auto.autoTail).toBe(true);
+    const manual = createElement('bubble', { kind: 'speech' });
+    if (manual.type === 'bubble') expect(manual.autoTail).toBeUndefined();
   });
 });

@@ -9,6 +9,7 @@ import {
 } from '../domain/templates';
 import { oldestProjectToEvict, createProject, sortProjectsByUpdatedAt } from '../domain/project';
 import { deleteProject, listProjects, putProject } from '../storage/idb';
+import { deleteProjectSnapshots } from '../storage/snapshots';
 import { renderTemplateThumb } from '../render/thumbnails';
 import { createFlowHeader, createNotFound } from './flow-chrome';
 import { categoryBadge, exampleBadge } from './news-card';
@@ -113,7 +114,10 @@ function buildTemplateView(
         if (!ok) return;
       }
       await putProject(project);
-      if (oldest) await deleteProject(oldest.id);
+      if (oldest) {
+        await deleteProject(oldest.id);
+        await deleteProjectSnapshots(oldest.id).catch(() => undefined);
+      }
       ctx.updateSettings({ lastProjectId: project.id });
       showToast(skipped ? '확인 퀴즈를 건너뛰고 만화를 시작해요. 출처는 만화 아래에 남아요.' : '만화를 시작해요. 1초마다 자동 저장돼요.', 'success');
       navigate(`#/editor/${encodeURIComponent(project.id)}`);

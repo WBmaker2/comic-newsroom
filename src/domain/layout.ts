@@ -3,10 +3,13 @@ import type {
   CaptionElement,
   ComicElement,
   PageBox,
+  Panel,
   PanelSlot,
+  TailDirection,
 } from './types';
 import {
   BUBBLE_FONT_DEFAULT,
+  BUBBLE_PAD_X,
   BUBBLE_FONT_MAX,
   BUBBLE_FONT_MIN,
   BUBBLE_MAX_CHARS,
@@ -137,6 +140,10 @@ function captionFont(el: CaptionElement): number {
 export interface AutoSizeOptions {
   /** true면 필요한 크기로 줄이기도 한다. 기본은 확장만. */
   shrink?: boolean;
+  /** 가로 말풍선이 maxLines를 넘으면 폭을 넓혀 줄 수를 맞춘다. */
+  balance?: boolean;
+  /** 균형 맞춤 목표 줄 수(기본 3). */
+  maxLines?: number;
 }
 
 /**
@@ -155,6 +162,7 @@ export function autoSizeElement<T extends ComicElement>(
   const isBubble = el.type === 'bubble';
   const fontSize = isBubble ? bubbleFont(el) : captionFont(el);
   const maxChars = isBubble ? BUBBLE_MAX_CHARS : CAPTION_MAX_CHARS;
+  const balance = opts.balance === true;
   let next: T = { ...el };
   let changed = false;
 
@@ -173,9 +181,35 @@ export function autoSizeElement<T extends ComicElement>(
     next = { ...next, x: nextX };
     changed = changed || nextX !== el.x;
   } else {
+    // 가로 말풍선 균형: 줄이 너무 많으면 폭을 먼저 넓혀 2~3줄에 맞춘다.
+    let pageW = box.w;
+    if (balance && isBubble) {
+      const maxLines = Math.max(1, opts.maxLines ?? 3);
+      const maxWPage = slot.w * 0.9;
+      const lineCount = (candidateW: number) =>
+        wrapTextToWidth(el.text, Math.max(1, candidateW - BUBBLE_PAD_X * 2), fontSize, {
+          maxChars,
+        }).length;
+      if (lineCount(pageW) > maxLines && pageW < maxWPage - 0.01) {
+        const step = Math.max(2, slot.w * 0.04);
+        let candidate = Math.min(maxWPage, pageW + step);
+        while (candidate < maxWPage - 0.01 && lineCount(candidate) > maxLines) {
+          candidate = Math.min(maxWPage, candidate + step);
+        }
+        const nextW = round2(clamp((candidate / slot.w) * 100, el.w, 90));
+        if (nextW !== el.w) {
+          next = { ...next, w: nextW };
+          const nextX = round2(clamp(el.x, 0, Math.max(0, 100 - nextW)));
+          next = { ...next, x: nextX };
+          changed = true;
+          pageW = (nextW / 100) * slot.w;
+        }
+      }
+    }
+
     const requiredH = isBubble
-      ? bubbleRequiredHeight(el.text, box.w, fontSize, maxChars)
-      : captionRequiredHeight(el.text, box.w, fontSize, maxChars);
+      ? bubbleRequiredHeight(el.text, pageW, fontSize, maxChars)
+      : captionRequiredHeight(el.text, pageW, fontSize, maxChars);
     const targetPageH = Math.min(slot.h, shrink ? requiredH : Math.max(box.h, requiredH));
     const nextH = round2(clamp((targetPageH / slot.h) * 100, 0, 100));
     if (nextH !== el.h) {
@@ -183,12 +217,42 @@ export function autoSizeElement<T extends ComicElement>(
       changed = true;
     }
     const maxY = Math.max(0, 100 - nextH);
-    const nextY = round2(clamp(el.y, 0, maxY));
+    const nextY = round2(clamp(next.y, 0, maxY));
     next = { ...next, y: nextY };
     changed = changed || nextY !== el.y;
   }
 
   return changed ? next : el;
+}
+
+/**
+ * autoTail이 켜진 말풍선의 꼬리 방향을 정한다.
+ * 같은 칸에서 가장 가까운 스틱맨을 향하고, 없으면 칸 중앙 아래쪽을 향한다.
+ */
+export function resolveBubbleTail(
+  el: BubbleElement,
+  panel: Panel,
+  slot: PanelSlot,
+): TailDirection {
+  if (!el.autoTail) return el.tail;
+  const box = elementPageBox(el, slot);
+  let targetX = slot.x + slot.w / 2;
+  let targetY = slot.y + slot.h * 0.8;
+  let best = Infinity;
+  for (const item of panel.elements) {
+    if (item.type !== 'figure' || item.id === el.id) continue;
+    const figureBox = elementPageBox(item, slot);
+    const dist = (figureBox.cx - box.cx) ** 2 + (figureBox.cy - box.cy) ** 2;
+    if (dist < best) {
+      best = dist;
+      targetX = figureBox.cx;
+      targetY = figureBox.cy;
+    }
+  }
+  const dx = targetX - box.cx;
+  const dy = targetY - box.cy;
+  if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) return 'bl';
+  return `${dy >= 0 ? 'b' : 't'}${dx >= 0 ? 'r' : 'l'}` as TailDirection;
 }
 
 export { bubbleRequiredHeight, bubbleRequiredWidth, captionRequiredHeight, captionRequiredWidth };

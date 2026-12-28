@@ -24,10 +24,12 @@ export interface CanvasGuides {
 export interface CanvasPointerCallbacks {
   getProject(): ComicProject;
   getSelectedId(): string | null;
+  getSelectedIds(): string[];
   getSvg(): SVGSVGElement | null;
   selectElement(id: string | null, panelId?: string | null): void;
+  toggleElementSelection(id: string): void;
   selectPanel(panelId: string): void;
-  beginTransaction(): void;
+  beginTransaction(label?: string): void;
   updateLive(mutator: (project: ComicProject) => ComicProject): void;
   commitTransaction(): void;
   cancelTransaction(): void;
@@ -49,6 +51,7 @@ type DragState =
       slot: PanelSlot;
       startEl: ComicElement;
       startPage: PagePoint;
+      group: Array<{ id: string; x: number; y: number }>;
     }
   | {
       kind: 'resize';
@@ -138,7 +141,7 @@ export function attachCanvasPointer(
       const slot = slotsForTemplate(project.templateId)[panelIndex];
       if (!slot) return;
       const handle = handleEl.getAttribute('data-handle');
-      callbacks.beginTransaction();
+      callbacks.beginTransaction(handle === 'rotate' ? '요소 회전' : '요소 크기 조절');
       if (handle === 'rotate') {
         const box = elementPageBox(found.element, slot);
         const center = { x: box.cx, y: box.cy };
@@ -185,8 +188,19 @@ export function attachCanvasPointer(
       const panelIndex = project.panels.findIndex((p) => p.id === found.panel.id);
       const slot = slotsForTemplate(project.templateId)[panelIndex];
       if (!slot) return;
-      callbacks.selectElement(id, found.panel.id);
-      callbacks.beginTransaction();
+      if (event.shiftKey || event.metaKey || event.ctrlKey) {
+        callbacks.toggleElementSelection(id);
+        event.preventDefault();
+        return;
+      }
+      const alreadySelected = callbacks.getSelectedIds().includes(id);
+      if (!alreadySelected) callbacks.selectElement(id, found.panel.id);
+      const selected = new Set(alreadySelected ? callbacks.getSelectedIds() : [id]);
+      const group = found.panel.elements
+        .filter((item) => selected.has(item.id))
+        .map((item) => ({ id: item.id, x: item.x, y: item.y }));
+      if (!group.length) group.push({ id, x: found.element.x, y: found.element.y });
+      callbacks.beginTransaction('요소 이동');
       drag = {
         kind: 'move',
         pointerId: event.pointerId,
@@ -195,6 +209,7 @@ export function attachCanvasPointer(
         slot,
         startEl: found.element,
         startPage: page,
+        group,
       };
       try {
         stage.setPointerCapture(event.pointerId);
@@ -247,13 +262,19 @@ export function attachCanvasPointer(
         { x: thresholdX, y: thresholdY },
       );
       const state = drag;
-      callbacks.updateLive((project) =>
-        updateElementInProject(project, state.panelId, state.elementId, (el) => ({
-          ...el,
-          x: snap.x,
-          y: snap.y,
-        })),
-      );
+      const shiftX = snap.x - state.startEl.x;
+      const shiftY = snap.y - state.startEl.y;
+      callbacks.updateLive((project) => {
+        let next = project;
+        for (const member of state.group) {
+          next = updateElementInProject(next, state.panelId, member.id, (el) => ({
+            ...el,
+            x: member.x + shiftX,
+            y: member.y + shiftY,
+          }));
+        }
+        return next;
+      });
       callbacks.setSnapGuides({
         panelId: state.panelId,
         centerX: snap.centerX,

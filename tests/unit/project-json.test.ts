@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import exampleRaw from '../../src/data/example-news.json';
 import { getBuiltinPack } from '../../src/domain/news';
-import { createProject, validateComicProject } from '../../src/domain/project';
+import { changeTemplateWithElements, createProject, validateComicProject } from '../../src/domain/project';
 import { createElement } from '../../src/domain/elements';
 import { slotsForTemplate } from '../../src/domain/templates';
 import type { ComicProject, NewsPack } from '../../src/domain/types';
@@ -299,5 +299,92 @@ describe('뉴스 팩 JSON 가져오기·내보내기', () => {
     const huge = parseNewsPackImport(' '.repeat(1_000_001));
     expect(huge.ok).toBe(false);
     if (!huge.ok) expect(huge.error).toMatch(/1MB/);
+  });
+});
+
+describe('사실/상상 태그·스토리보드·템플릿 변경', () => {
+  it('요소와 칸의 사실/상상 태그, 자동 꼬리, 스토리보드 메모가 왕복한다', () => {
+    const project = sampleProject();
+    project.panels[0].truthTag = 'fact';
+    project.panels[1].truthTag = 'imagination';
+    project.panels[0].elements[0].truthTag = 'fact';
+    project.panels[0].elements[1].truthTag = 'imagination';
+    const bubble = project.panels[0].elements[1];
+    if (bubble.type === 'bubble') bubble.autoTail = true;
+    project.panels[0].storyboard = { who: '급식실 친구들', where: '점심시간 급식실', what: '채식 메뉴를 먹어 봄', why: '새 메뉴가 궁금해서' };
+    const result = parseProjectImport(withProject(project));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.project.panels[0].truthTag).toBe('fact');
+    expect(result.project.panels[1].truthTag).toBe('imagination');
+    expect(result.project.panels[0].elements[0].truthTag).toBe('fact');
+    expect(result.project.panels[0].elements[1].truthTag).toBe('imagination');
+    const parsedBubble = result.project.panels[0].elements[1];
+    expect(parsedBubble.type === 'bubble' && parsedBubble.autoTail).toBe(true);
+    expect(result.project.panels[0].storyboard).toEqual({
+      who: '급식실 친구들',
+      where: '점심시간 급식실',
+      what: '채식 메뉴를 먹어 봄',
+      why: '새 메뉴가 궁금해서',
+    });
+  });
+
+  it('잘못된 사실/상상 값과 스토리보드 길이·개인정보를 거부한다', () => {
+    const badTag = JSON.parse(withProject(sampleProject()));
+    badTag.project.panels[0].truthTag = 'rumor';
+    expect(parseProjectImport(JSON.stringify(badTag)).ok).toBe(false);
+
+    const badElementTag = JSON.parse(withProject(sampleProject()));
+    badElementTag.project.panels[0].elements[0].truthTag = 'maybe';
+    expect(parseProjectImport(JSON.stringify(badElementTag)).ok).toBe(false);
+
+    const longMemo = sampleProject();
+    longMemo.panels[0].storyboard = { who: '가'.repeat(41), where: '', what: '', why: '' };
+    expect(parseProjectImport(withProject(longMemo)).ok).toBe(false);
+
+    const personalMemo = sampleProject();
+    personalMemo.panels[0].storyboard = { who: '010-1234-5678', where: '', what: '', why: '' };
+    expect(parseProjectImport(withProject(personalMemo)).ok).toBe(false);
+  });
+
+  it('changeTemplateWithElements는 칸이 늘면 빈 칸을 추가하고 기존 요소를 유지한다', () => {
+    const project = sampleProject();
+    const changed = changeTemplateWithElements(project, 'six-grid');
+    expect(changed.templateId).toBe('six-grid');
+    expect(changed.panels).toHaveLength(6);
+    expect(changed.panels[0].elements).toEqual(project.panels[0].elements);
+    expect(changed.panels[4].elements).toEqual([]);
+    expect(() => validateComicProject(changed)).not.toThrow();
+  });
+
+  it('changeTemplateWithElements는 칸이 줄면 남는 요소를 마지막 칸에 모으고 40개 초과를 거부한다', () => {
+    const project = sampleProject();
+    // 4컷 → 1컷 포스터: 나머지 칸 요소 3개가 첫 칸으로 모인다
+    project.panels[2].elements = [{ ...project.panels[1].elements[0], id: 'extra-1', z: 0 }];
+    const changed = changeTemplateWithElements(project, 'poster');
+    expect(changed.templateId).toBe('poster');
+    expect(changed.panels).toHaveLength(1);
+    expect(changed.panels[0].elements).toHaveLength(5);
+    expect(changed.panels[0].elements.map((el) => el.z)).toEqual([0, 1, 2, 3, 4]);
+    expect(() => validateComicProject(changed)).not.toThrow();
+
+    // 31개 + 10개 = 41개가 한 칸에 모이면 거부
+    const crowded = sampleProject();
+    crowded.panels[0].elements = Array.from({ length: 31 }, (_, i) => ({
+      ...createElement('effect', { kind: 'star' }, slotsForTemplate('four-grid')[0]),
+      id: `c0-${i}`,
+      z: i,
+    }));
+    crowded.panels[3].elements = Array.from({ length: 10 }, (_, i) => ({
+      ...createElement('effect', { kind: 'heart' }, slotsForTemplate('four-grid')[3]),
+      id: `c3-${i}`,
+      z: i,
+    }));
+    expect(() => changeTemplateWithElements(crowded, 'poster')).toThrow(/40개/);
+  });
+
+  it('같은 템플릿이면 원본을 그대로 돌려준다', () => {
+    const project = sampleProject();
+    expect(changeTemplateWithElements(project, 'four-grid')).toBe(project);
   });
 });

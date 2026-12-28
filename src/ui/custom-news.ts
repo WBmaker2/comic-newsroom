@@ -12,6 +12,7 @@ import {
   deleteCustomNews,
   deleteImportedPack,
   loadNewsCatalog,
+  renameLocalPack,
   saveCustomNews,
 } from '../app/data';
 import { newLocalNewsId } from '../export/news-pack';
@@ -322,6 +323,59 @@ export function openCustomNewsModal(options: CustomNewsModalOptions): void {
     const catalog = await loadNewsCatalog();
     manageSummary.textContent = `내 소식·가져온 팩 관리 (내 소식 ${catalog.local.length}/${MAX_CUSTOM_NEWS})`;
     clearNode(manageBody);
+
+    const renameError = el('div', { class: 'field-error', role: 'alert', hidden: true });
+    const packTitleInput = el('input', {
+      type: 'text',
+      class: 'input',
+      id: 'pack-title-input',
+      maxlength: 60,
+      value: catalog.localPack.title,
+      placeholder: '예: 5학년 2반 소식 팩',
+      autocomplete: 'off',
+      'aria-label': '내 소식 팩 이름',
+      'data-testid': 'pack-title-input',
+    }) as HTMLInputElement;
+    const renameHint = el(
+      'p',
+      { class: 'helper-text' },
+      '팩 이름은 ‘내 소식 팩 내보내기’ JSON 파일의 제목으로 쓰여요. 학급·학년 이름을 붙여 보세요.',
+    );
+    const renameButton = el(
+      'button',
+      { type: 'submit', class: 'btn btn--outline btn--sm', 'data-testid': 'pack-title-save' },
+      '이름 저장',
+    ) as HTMLButtonElement;
+    if (!catalog.local.length) {
+      packTitleInput.disabled = true;
+      renameButton.disabled = true;
+      renameHint.textContent = '소식을 먼저 하나 넣으면 팩 이름을 바꿀 수 있어요.';
+    }
+    const renameForm = el(
+      'form',
+      { class: 'manage-group manage-pack-rename' },
+      [
+        el('h4', {}, '내 소식 팩 이름'),
+        renameHint,
+        el('div', { class: 'pack-rename-row' }, [packTitleInput, renameButton]),
+        renameError,
+      ],
+    );
+    renameForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      renameError.hidden = true;
+      renameError.textContent = '';
+      try {
+        const renamed = await renameLocalPack(packTitleInput.value);
+        showToast(`소식 팩 이름을 “${renamed.title}”으로 저장했어요.`, 'success');
+        await refreshManage();
+        await options.onChanged();
+      } catch (error) {
+        renameError.textContent = error instanceof Error ? error.message : '이름을 저장하지 못했어요.';
+        renameError.hidden = false;
+      }
+    });
+    manageBody.appendChild(renameForm);
 
     const localList = el('div', { class: 'manage-group' }, [
       el('h4', {}, `내가 직접 넣은 소식 ${catalog.local.length}개`),

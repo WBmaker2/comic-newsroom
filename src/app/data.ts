@@ -2,6 +2,9 @@ import type { NewsItem, NewsPack } from '../domain/types';
 import {
   ValidationError,
   assertNoPersonalInfoFields,
+  cleanText,
+  codePointLength,
+  containsPersonalPattern,
   getBuiltinPack,
   newsItemTexts,
   validateNewsItem,
@@ -70,7 +73,7 @@ export async function loadStoredPacks(): Promise<{
         localPack = {
           ...pack,
           packId: LOCAL_PACK_ID,
-          title: LOCAL_PACK_TITLE,
+          title: pack.title || LOCAL_PACK_TITLE,
           isExample: false,
         };
       } else {
@@ -103,12 +106,28 @@ export async function getLocalPack(): Promise<NewsPack> {
     return {
       ...validated,
       packId: LOCAL_PACK_ID,
-      title: LOCAL_PACK_TITLE,
+      title: validated.title || LOCAL_PACK_TITLE,
       isExample: false,
     };
   } catch {
     return emptyLocalPack();
   }
+}
+
+/** 교사가 만든 내 소식 팩의 이름을 바꾼다. */
+export async function renameLocalPack(rawTitle: string): Promise<NewsPack> {
+  const cleaned = cleanText(rawTitle, 61);
+  const len = codePointLength(cleaned);
+  if (len < 1 || len > 60) {
+    throw new ValidationError('소식 팩 이름은 1~60자로 적어 주세요.');
+  }
+  if (containsPersonalPattern(cleaned)) {
+    throw new ValidationError('연락처나 이름은 빼고 적어 주세요. 소식 팩 이름에 개인정보로 보이는 내용은 넣을 수 없어요.');
+  }
+  const pack = await getLocalPack();
+  const next: NewsPack = { ...pack, title: cleaned };
+  await putPack(next);
+  return next;
 }
 
 export async function findNewsItem(id: string): Promise<FoundNewsItem | null> {
@@ -118,7 +137,7 @@ export async function findNewsItem(id: string): Promise<FoundNewsItem | null> {
   }
   const { localPack, imported } = await loadStoredPacks();
   const local = localPack.items.find((item) => item.id === id);
-  if (local) return { item: local, origin: 'local', packTitle: LOCAL_PACK_TITLE };
+  if (local) return { item: local, origin: 'local', packTitle: localPack.title };
   for (const pack of imported) {
     const found = pack.items.find((item) => item.id === id);
     if (found) return { item: found, origin: 'imported', packTitle: pack.title };
@@ -183,7 +202,7 @@ export function flattenCatalog(catalog: NewsCatalog): Array<{
 }> {
   const rows: Array<{ item: NewsItem; origin: NewsOrigin; packTitle?: string }> = [];
   for (const item of catalog.builtin) rows.push({ item, origin: 'builtin' });
-  for (const item of catalog.local) rows.push({ item, origin: 'local', packTitle: LOCAL_PACK_TITLE });
+  for (const item of catalog.local) rows.push({ item, origin: 'local', packTitle: catalog.localPack.title });
   for (const pack of catalog.imported) {
     for (const item of pack.items) rows.push({ item, origin: 'imported', packTitle: pack.title });
   }

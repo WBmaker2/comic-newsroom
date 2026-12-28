@@ -9,6 +9,7 @@ import {
   captionRequiredHeight,
   layoutBubbleText,
   layoutCaptionText,
+  resolveBubbleTail,
   wrapBubbleText,
   wrapTextToWidth,
 } from '../../src/domain/layout';
@@ -171,5 +172,51 @@ describe('말풍선·자막 높이와 자동 크기', () => {
     const height = bubbleRequiredHeight('한 줄', 40);
     expect(height).toBeCloseTo(BUBBLE_PAD_Y * 2 + BUBBLE_FONT_DEFAULT * BUBBLE_LINE_FACTOR, 3);
     expect(BUBBLE_PAD_X).toBeGreaterThan(0);
+  });
+});
+
+describe('말풍선 균형 확장과 꼬리 자동 맞춤', () => {
+  const slot = slotsForTemplate('four-grid')[0];
+
+  it('balance 옵션은 긴 글에서 말풍선 폭을 넓혀 줄 수를 3줄 이하로 맞춘다', () => {
+    const bubble = createElement('bubble', { x: 40, y: 8 }, slot);
+    const longText = '오늘 급식실에 새로운 채식 메뉴가 두 가지나 늘어났대요! 친구들과 함께 먹어 보고 어떤 점이 좋은지 이야기해 봐요.';
+    const narrow = autoSizeElement({ ...bubble, text: longText }, slot, { shrink: true });
+    const balanced = autoSizeElement({ ...bubble, text: longText }, slot, {
+      shrink: true,
+      balance: true,
+      maxLines: 3,
+    });
+    expect(balanced.w).toBeGreaterThan(narrow.w);
+    expect(balanced.x + balanced.w).toBeLessThanOrEqual(100.01);
+    expect(balanced.w).toBeLessThanOrEqual(90.01);
+    const layout = layoutBubbleText(balanced.text, (balanced.w / 100) * slot.w, (balanced.h / 100) * slot.h, {
+      fontSize: balanced.fontSize,
+    });
+    expect(layout.lines.length).toBeLessThanOrEqual(3);
+  });
+
+  it('짧은 글에서는 balance 옵션이 폭을 불필요하게 넓히지 않는다', () => {
+    const bubble = createElement('bubble', { x: 30, y: 8 }, slot);
+    const normal = autoSizeElement({ ...bubble, text: '안녕!' }, slot, { shrink: true });
+    const balanced = autoSizeElement({ ...bubble, text: '안녕!' }, slot, { shrink: true, balance: true });
+    expect(balanced.w).toBe(normal.w);
+  });
+
+  it('autoTail이 켜지면 가까운 스틱맨 방향으로 꼬리를 정한다', () => {
+    const figureLeft = createElement('figure', { x: 5, y: 55 }, slot);
+    const figureRight = createElement('figure', { x: 72, y: 55 }, slot);
+    const panel = { id: 'p', background: 'white' as const, elements: [figureLeft, figureRight] };
+    const bubble = createElement('bubble', { x: 18, y: 8 }, slot);
+    if (bubble.type !== 'bubble') throw new Error('bubble 타입이 아님');
+    expect(resolveBubbleTail(bubble, panel, slot)).toBe('bl');
+    expect(resolveBubbleTail({ ...bubble, autoTail: true }, panel, slot)).toBe('bl');
+    // 오른쪽 스틱맨을 더 가까이 두면 br
+    const nearRight = { ...panel, elements: [createElement('figure', { x: 5, y: 80 }, slot), createElement('figure', { x: 78, y: 40 }, slot)] };
+    expect(resolveBubbleTail({ ...bubble, autoTail: true, x: 55 }, nearRight, slot)).toBe('br');
+    // 스틱맨이 없으면 칸 중앙 아래쪽을 향한다(왼쪽 위 풍선 → 오른쪽 아래)
+    expect(resolveBubbleTail({ ...bubble, autoTail: true }, { id: 'p', background: 'white', elements: [] }, slot)).toBe('br');
+    // autoTail이 꺼져 있으면 저장된 꼬리를 유지한다
+    expect(resolveBubbleTail({ ...bubble, tail: 'tr' }, nearRight, slot)).toBe('tr');
   });
 });

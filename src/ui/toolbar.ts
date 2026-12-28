@@ -21,7 +21,25 @@ import { createBackgroundPicker } from './background-picker';
 import { clearNode, el } from './dom';
 import { icon, type IconName } from './icons';
 
-export type ToolId = 'figure' | 'bubble' | 'caption' | 'prop' | 'effect' | 'background' | 'masthead';
+export type ToolId = 'figure' | 'bubble' | 'caption' | 'prop' | 'effect' | 'background' | 'masthead' | 'more';
+
+export type MoreAction = 'template' | 'storyboard' | 'transcript' | 'history' | 'snapshots' | 'exhibition';
+
+export interface MoreActionDefinition {
+  id: MoreAction;
+  label: string;
+  description: string;
+  icon: IconName;
+}
+
+export const MORE_ACTIONS: MoreActionDefinition[] = [
+  { id: 'template', label: '템플릿 바꾸기', description: '칸 구성을 바꾸고 요소는 유지해요', icon: 'masthead' },
+  { id: 'storyboard', label: '스토리보드 메모', description: '칸마다 누가·어디서·무엇을·왜를 적어요', icon: 'book' },
+  { id: 'transcript', label: '만화 글로 보기', description: '말풍선과 자막을 설명글로 보고 복사해요', icon: 'caption' },
+  { id: 'history', label: '편집 기록', description: '최근 편집 단계를 보고 그 시점으로 되돌려요', icon: 'history' },
+  { id: 'snapshots', label: '복원 지점', description: '최근 자동 저장본 3개를 복원해요', icon: 'rotate' },
+  { id: 'exhibition', label: '관점 비교 전시', description: '두 작품을 나란히 놓고 비교해요', icon: 'sparkles' },
+];
 
 export interface ToolPanelState {
   activeTool: ToolId;
@@ -34,6 +52,7 @@ export interface ToolbarCallbacks {
   onAdd(type: ComicElement['type'], partial: Record<string, unknown>): void;
   onBackground(background: PanelBackground): void;
   onFocusMasthead(): void;
+  onMoreAction(action: MoreAction): void;
 }
 
 export interface ToolDefinition {
@@ -50,6 +69,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   { id: 'effect', label: '효과', icon: 'effect' },
   { id: 'background', label: '배경', icon: 'background' },
   { id: 'masthead', label: '머리말', icon: 'masthead' },
+  { id: 'more', label: '작업', icon: 'sparkles' },
 ];
 
 const POSE_FACE: Record<FigurePose, 'neutral' | 'happy' | 'surprised' | 'angry' | 'worried' | 'wink'> = {
@@ -221,12 +241,12 @@ export function renderToolPanel(
       break;
     }
     case 'bubble': {
-      addTrayHead('말풍선 추가', '종류를 고르면 대사를 바로 적을 수 있어요. 꼬리 방향과 글자 크기는 오른쪽에서 바꿔요.');
+      addTrayHead('말풍선 추가', '종류를 고르면 대사를 바로 적을 수 있어요. 꼬리는 가까운 스틱맨을 자동으로 따라가고, 방향과 글자 크기는 오른쪽에서 바꿔요.');
       const grid = el('div', { class: 'tray-grid tray-grid--three' });
       for (const kind of BUBBLE_KINDS) {
         grid.appendChild(
           trayOption(BUBBLE_KIND_LABELS[kind], `add-bubble-${kind}`, bubbleThumb(kind), () =>
-            cbs.onAdd('bubble', { kind }),
+            cbs.onAdd('bubble', { kind, autoTail: true }),
           ),
         );
       }
@@ -280,6 +300,32 @@ export function renderToolPanel(
       tray.appendChild(
         createBackgroundPicker(state.background ?? 'white', (bg) => cbs.onBackground(bg), `${state.panelLabel} 배경 고르기`),
       );
+      break;
+    }
+    case 'more': {
+      addTrayHead('작업 도구', '템플릿·스토리보드·기록·복원 등 편집을 돕는 도구예요.');
+      const list = el('div', { class: 'more-actions' });
+      for (const action of MORE_ACTIONS) {
+        list.appendChild(
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'more-action',
+              'data-testid': `more-${action.id}`,
+              on: { click: () => cbs.onMoreAction(action.id) },
+            },
+            [
+              el('span', { class: 'more-action-icon', 'aria-hidden': 'true' }, icon(action.icon, 18)),
+              el('span', { class: 'more-action-text' }, [
+                el('strong', {}, action.label),
+                el('small', {}, action.description),
+              ]),
+            ],
+          ),
+        );
+      }
+      tray.appendChild(list);
       break;
     }
     default:

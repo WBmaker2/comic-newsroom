@@ -6,6 +6,7 @@ export const DEFAULT_SETTINGS: Settings = {
   fontSize: 'normal',
   reducedMotion: false,
   lastProjectId: null,
+  highContrast: false,
 };
 
 function defaultStorage(): Storage | null {
@@ -25,11 +26,12 @@ export function sanitizeSettings(raw: unknown): Settings {
       ? r.fontSize
       : 'normal';
   const reducedMotion = r.reducedMotion === true;
+  const highContrast = r.highContrast === true;
   const lastProjectId =
     typeof r.lastProjectId === 'string' && r.lastProjectId.length > 0 && r.lastProjectId.length <= 100
       ? r.lastProjectId
       : null;
-  return { fontSize, reducedMotion, lastProjectId };
+  return { fontSize, reducedMotion, lastProjectId, highContrast };
 }
 
 export function loadSettings(storage: Storage | null = defaultStorage()): Settings {
@@ -61,6 +63,7 @@ export function applySettingsToDocument(settings: Settings, root: HTMLElement | 
   if (!target) return;
   target.dataset.fontSize = settings.fontSize;
   target.dataset.motion = settings.reducedMotion ? 'reduce' : 'full';
+  target.dataset.contrast = settings.highContrast ? 'high' : 'normal';
 }
 
 export function resetSettings(): Settings {

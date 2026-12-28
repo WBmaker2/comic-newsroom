@@ -5,6 +5,13 @@ import { downloadBlob } from './download';
 
 export const PNG_WIDTH = 1240;
 export const PNG_HEIGHT = 1754;
+export const PNG_300_WIDTH = 2480;
+export const PNG_300_HEIGHT = 3508;
+export type PngResolution = 150 | 300;
+export const PNG_SIZES: Record<PngResolution, { width: number; height: number }> = {
+  150: { width: PNG_WIDTH, height: PNG_HEIGHT },
+  300: { width: PNG_300_WIDTH, height: PNG_300_HEIGHT },
+};
 
 export function pngFilename(project: ComicProject): string {
   const label = /^\d{4}-\d{2}-\d{2}$/.test(project.masthead.dateLabel)
@@ -61,9 +68,12 @@ export async function renderProjectPngBlob(
 
 export async function downloadProjectPng(
   project: ComicProject,
-): Promise<{ filename: string; blob: Blob }> {
-  const blob = await renderProjectPngBlob(project);
+  options: { resolution?: PngResolution } = {},
+): Promise<{ filename: string; blob: Blob; resolution: PngResolution }> {
+  const resolution: PngResolution = options.resolution === 300 ? 300 : 150;
+  const size = PNG_SIZES[resolution];
+  const blob = await renderProjectPngBlob(project, size.width, size.height);
   const filename = pngFilename(project);
   downloadBlob(filename, blob);
-  return { filename, blob };
+  return { filename, blob, resolution };
 }

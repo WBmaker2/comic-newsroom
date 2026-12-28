@@ -1,9 +1,10 @@
-import type { ComicProject, NewsPack } from '../domain/types';
+import type { ComicProject, NewsPack, ProjectSnapshot } from '../domain/types';
 
 export const DB_NAME = 'comic-newsroom';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 export const STORE_PROJECTS = 'projects';
 export const STORE_NEWS_PACKS = 'newsPacks';
+export const STORE_SNAPSHOTS = 'projectSnapshots';
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 let factoryOverride: IDBFactory | null = null;
@@ -39,6 +40,10 @@ export function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_NEWS_PACKS)) {
         db.createObjectStore(STORE_NEWS_PACKS, { keyPath: 'packId' });
+      }
+      if (!db.objectStoreNames.contains(STORE_SNAPSHOTS)) {
+        const snapshots = db.createObjectStore(STORE_SNAPSHOTS, { keyPath: 'id' });
+        snapshots.createIndex('projectId', 'projectId', { unique: false });
       }
     };
     request.onsuccess = () => {
@@ -144,7 +149,32 @@ export function deletePack(packId: string): Promise<undefined> {
   return runRequest<undefined>(STORE_NEWS_PACKS, 'readwrite', (store) => store.delete(packId));
 }
 
+export function listProjectSnapshots(projectId?: string): Promise<ProjectSnapshot[]> {
+  return runRequest<ProjectSnapshot[]>(STORE_SNAPSHOTS, 'readonly', (store) => {
+    if (projectId !== undefined) {
+      return store.index('projectId').getAll(projectId);
+    }
+    return store.getAll();
+  });
+}
+
+export function putProjectSnapshot(snapshot: ProjectSnapshot): Promise<IDBValidKey> {
+  return runRequest<IDBValidKey>(STORE_SNAPSHOTS, 'readwrite', (store) => store.put(snapshot));
+}
+
+export function deleteProjectSnapshot(id: string): Promise<undefined> {
+  return runRequest<undefined>(STORE_SNAPSHOTS, 'readwrite', (store) => store.delete(id));
+}
+
+export async function deleteSnapshotsForProject(projectId: string): Promise<void> {
+  const snapshots = await listProjectSnapshots(projectId);
+  for (const snapshot of snapshots) {
+    await deleteProjectSnapshot(snapshot.id);
+  }
+}
+
 export async function clearAllData(): Promise<void> {
   await runRequest<undefined>(STORE_PROJECTS, 'readwrite', (store) => store.clear());
   await runRequest<undefined>(STORE_NEWS_PACKS, 'readwrite', (store) => store.clear());
+  await runRequest<undefined>(STORE_SNAPSHOTS, 'readwrite', (store) => store.clear());
 }

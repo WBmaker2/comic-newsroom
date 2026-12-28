@@ -1,11 +1,19 @@
 import type { Settings } from '../domain/types';
 import { clearAllData } from '../storage/idb';
 import { DEFAULT_SETTINGS } from '../storage/local';
+import {
+  MAX_BACKUP_BYTES,
+  createBackup,
+  parseBackupImport,
+  restoreBackup,
+  serializeBackup,
+} from '../export/backup';
+import { compactDateLabel, downloadTextFile } from '../export/download';
 import { openHelpModal } from './help';
 import { openUpdatesModal } from './updates';
 import { el } from './dom';
 import { icon } from './icons';
-import { openConfirm, openModal } from './modal';
+import { openConfirm, openMessageDialog, openModal } from './modal';
 import { showToast } from './toast';
 
 export interface SettingsContext {
@@ -38,7 +46,7 @@ export function openSettingsModal(ctx: SettingsContext): void {
             for (const btn of fontButtons) {
               btn.setAttribute('aria-pressed', String(btn.dataset.fontSize === option.value));
             }
-            announcePreview(String(option.value));
+            announcePreview(option.value);
           },
         },
       },
@@ -70,6 +78,107 @@ export function openSettingsModal(ctx: SettingsContext): void {
     },
   });
 
+  const contrastCheckbox = el('input', {
+    type: 'checkbox',
+    id: 'setting-high-contrast',
+    checked: current.highContrast,
+    'data-testid': 'setting-high-contrast',
+    on: {
+      change: (event) => {
+        const checked = (event.currentTarget as HTMLInputElement).checked;
+        current = { ...ctx.getSettings(), highContrast: checked };
+        ctx.updateSettings({ highContrast: checked });
+        showToast(
+          checked
+            ? '고대비 테두리를 켰어요. 편집기와 미리보기, 인쇄에 더 굵은 선이 적용돼요.'
+            : '고대비 테두리를 껐어요.',
+          'info',
+        );
+      },
+    },
+  });
+
+  // ── 전체 백업 ──────────────────────────────────────────────
+  const backupFile = el('input', {
+    type: 'file',
+    accept: '.json,application/json',
+    class: 'visually-hidden-file',
+    tabindex: '-1',
+    'aria-hidden': 'true',
+    'data-testid': 'backup-file',
+  }) as HTMLInputElement;
+
+  const handleBackupExport = async (): Promise<void> => {
+    try {
+      const backup = await createBackup();
+      const text = serializeBackup(backup);
+      const filename = `comic-newsroom-backup_${compactDateLabel()}.json`;
+      downloadTextFile(filename, text, 'application/json');
+      showToast(
+        `전체 백업을 저장했어요: 작품 ${backup.projects.length}개 · 뉴스 팩 ${backup.newsPacks.length}개`,
+        'success',
+      );
+    } catch {
+      await openMessageDialog({
+        title: '백업을 내보내지 못했어요',
+        message: '잠시 후 다시 시도해 주세요.',
+      });
+    }
+  };
+
+  const handleBackupFile = async (file: File): Promise<void> => {
+    if (file.size > MAX_BACKUP_BYTES) {
+      await openMessageDialog({
+        title: '백업을 가져오지 못했어요',
+        message: '백업 파일은 5MB(5,000,000바이트) 이하여야 해요.',
+      });
+      return;
+    }
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      await openMessageDialog({ title: '백업을 가져오지 못했어요', message: '파일을 읽지 못했어요.' });
+      return;
+    }
+    const parsed = parseBackupImport(text);
+    if (!parsed.ok) {
+      await openMessageDialog({ title: '백업을 가져오지 못했어요', message: parsed.error });
+      return;
+    }
+    const backup = parsed.backup;
+    const ok = await openConfirm({
+      title: '백업으로 이 기기의 데이터를 바꿀까요?',
+      message: `작품 ${backup.projects.length}개, 뉴스 팩 ${backup.newsPacks.length}개, 설정으로 이 기기의 데이터를 교체해요. 지금 작품·소식·복원 지점은 사라지고 되돌릴 수 없어요.`,
+      confirmLabel: '백업 복원',
+      cancelLabel: '취소',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await restoreBackup(backup);
+    } catch {
+      await openMessageDialog({
+        title: '백업을 복원하지 못했어요',
+        message: '이 기기 저장 공간이 부족할 수 있어요. 사용하지 않는 작품을 정리한 뒤 다시 시도해 주세요.',
+      });
+      return;
+    }
+    handle.close();
+    ctx.updateSettings({ ...backup.settings, lastProjectId: null });
+    showToast(
+      `백업을 복원했어요. 작품 ${backup.projects.length}개 · 뉴스 팩 ${backup.newsPacks.length}개`,
+      'success',
+    );
+    ctx.refreshView();
+  };
+
+  backupFile.addEventListener('change', async () => {
+    const file = backupFile.files?.[0];
+    backupFile.value = '';
+    if (file) await handleBackupFile(file);
+  });
+
   const deleteButton = el(
     'button',
     {
@@ -80,7 +189,7 @@ export function openSettingsModal(ctx: SettingsContext): void {
           const ok = await openConfirm({
             title: '이 기기의 데이터를 모두 삭제할까요?',
             message: el('div', {}, [
-              el('p', {}, '저장된 작품, 내가 넣은 소식, 가져온 소식 팩, 설정이 모두 사라져요.'),
+              el('p', {}, '저장된 작품, 내가 넣은 소식, 가져온 소식 팩, 복원 지점, 설정이 모두 사라져요.'),
               el('p', { class: 'confirm-strong' }, '한 번 지우면 되돌릴 수 없어요.'),
             ]),
             confirmLabel: '모두 삭제',
@@ -118,7 +227,7 @@ export function openSettingsModal(ctx: SettingsContext): void {
         preview,
       ]),
       el('section', { class: 'settings-section' }, [
-        el('h3', {}, '모션 줄이기'),
+        el('h3', {}, '모션 줄이기와 고대비'),
         el('label', { class: 'check-row', for: 'setting-reduced-motion' }, [
           motionCheckbox,
           el('span', {}, [
@@ -126,11 +235,41 @@ export function openSettingsModal(ctx: SettingsContext): void {
             el('small', {}, '요소 선택 테두리, 버튼 펄스, 창 열기 애니메이션을 최소화해요.'),
           ]),
         ]),
+        el('label', { class: 'check-row', for: 'setting-high-contrast' }, [
+          contrastCheckbox,
+          el('span', {}, [
+            el('strong', {}, '고대비 테두리를 써요'),
+            el('small', {}, '버튼·입력·카드와 편집기·미리보기·인쇄 만화의 테두리를 더 굵고 진하게 보여 줘요.'),
+          ]),
+        ]),
       ]),
       el('section', { class: 'settings-section' }, [
-        el('h3', {}, '이 기기에 저장된 데이터'),
-        el('p', { class: 'helper-text' }, '작품과 소식은 서버가 아닌 이 브라우저에만 저장돼요. 공용 기기에서는 수업이 끝난 뒤 지워 주세요.'),
-        deleteButton,
+        el('h3', {}, '전체 백업과 데이터 정리'),
+        el('p', { class: 'helper-text' }, '작품과 소식은 서버가 아닌 이 브라우저에만 저장돼요. 기기를 바꾸기 전에는 전체 백업 JSON으로 한 번에 옮길 수 있고, 공용 기기에서는 수업이 끝난 뒤 모두 지워 주세요.'),
+        el('div', { class: 'backup-row' }, [
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn--outline btn--sm',
+              'data-testid': 'backup-export',
+              on: { click: () => void handleBackupExport() },
+            },
+            [icon('download', 18), '전체 백업 내보내기'],
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn--outline btn--sm',
+              'data-testid': 'backup-import',
+              on: { click: () => backupFile.click() },
+            },
+            [icon('fileJson', 18), '전체 백업 가져오기'],
+          ),
+          backupFile,
+        ]),
+        el('div', { class: 'settings-danger-row' }, [deleteButton]),
       ]),
       el('section', { class: 'settings-section' }, [
         el('h3', {}, '도움말 · 라이선스'),
@@ -144,5 +283,4 @@ export function openSettingsModal(ctx: SettingsContext): void {
     ]),
     footer: el('button', { type: 'button', class: 'btn btn--primary', on: { click: () => handle.close() } }, '닫기'),
   });
-  void motionCheckbox;
 }

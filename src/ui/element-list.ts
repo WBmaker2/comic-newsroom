@@ -8,7 +8,7 @@ import { clearNode, el } from './dom';
 import { icon, type IconName } from './icons';
 
 export interface ElementListCallbacks {
-  onSelect(id: string, panelId: string): void;
+  onSelect(id: string, panelId: string, additive: boolean): void;
   onFocusInspector(): void;
 }
 
@@ -23,7 +23,7 @@ const TYPE_ICON: Record<ComicElement['type'], IconName> = {
 export function renderElementList(
   container: HTMLElement,
   project: ComicProject,
-  selectedId: string | null,
+  selectedIds: string[],
   cbs: ElementListCallbacks,
 ): void {
   clearNode(container);
@@ -61,6 +61,10 @@ export function renderElementList(
     return;
   }
 
+  container.appendChild(
+    el('p', { class: 'helper-text element-multi-hint' }, 'Shift·Ctrl(⌘)을 누르고 누르면 같은 칸의 요소를 함께 고를 수 있어요.'),
+  );
+
   const groups = el('div', { class: 'element-groups' });
 
   project.panels.forEach((panel, panelIndex) => {
@@ -86,7 +90,7 @@ export function renderElementList(
     for (const element of sorted) {
       const name = names.get(element.id) ?? '요소';
       const summary = elementSummary(element);
-      const selected = element.id === selectedId;
+      const selected = selectedIds.includes(element.id);
       const option = el(
         'button',
         {
@@ -96,10 +100,12 @@ export function renderElementList(
           'aria-selected': String(selected),
           'data-element-id': element.id,
           'data-testid': `element-option-${element.id}`,
+          title: 'Shift·Ctrl(⌘)+클릭으로 함께 선택',
           on: {
             click: (event) => {
               event.stopPropagation();
-              cbs.onSelect(element.id, panel.id);
+              const mouse = event as MouseEvent;
+              cbs.onSelect(element.id, panel.id, mouse.shiftKey || mouse.metaKey || mouse.ctrlKey);
             },
           },
         },

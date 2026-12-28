@@ -224,6 +224,7 @@ export function createElement(
             : DEFAULT_BUBBLE_TEXT,
         fontSize: round2(clamp(rawFont, BUBBLE_FONT_MIN, BUBBLE_FONT_MAX)),
         ...(p.vertical ? { vertical: true } : {}),
+        ...(p.autoTail === true ? { autoTail: true } : {}),
       };
       break;
     }
@@ -526,6 +527,189 @@ export function removePanelElement(panel: Panel, id: string): Panel {
     ...panel,
     elements: remaining.map((el, index) => ({ ...el, z: index })),
   };
+}
+
+/** 같은 칸의 여러 요소를 복제한다. 새 ID를 발급하고 오른쪽 아래로 살짝 옮긴다. */
+export function duplicateElements(
+  panel: Panel,
+  ids: string[],
+  panelSlot: PanelSlot = USABLE_BOX,
+): { panel: Panel; elements: ComicElement[] } | null {
+  const wanted = new Set(ids);
+  const sources = panel.elements.filter((el) => wanted.has(el.id));
+  if (!sources.length) return null;
+  let nextZ = panel.elements.reduce((max, el) => Math.max(max, el.z), -1) + 1;
+  const clones = sources.map((source) => {
+    const clone = clampToPanel(
+      {
+        ...source,
+        id: newId(),
+        x: source.x + 4,
+        y: source.y + 4,
+        z: nextZ,
+      },
+      panelSlot,
+    );
+    nextZ += 1;
+    return clone;
+  });
+  return {
+    panel: { ...panel, elements: [...panel.elements, ...clones] },
+    elements: clones,
+  };
+}
+
+function overlapArea(a: Box, b: Box): number {
+  const dx = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const dy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return dx > 0 && dy > 0 ? dx * dy : 0;
+}
+
+export interface PlacementPreference {
+  x: number;
+  y: number;
+}
+
+/**
+ * 칸 안에서 기존 요소와 가장 덜 겹치는 자리를 찾는다.
+ * 10단위 격자·가장자리·가운데 후보를 훑고, 겹침이 같으면 원하는 위치에 가까운 곳을 고른다.
+ */
+export function findFreePlacement(
+  panel: Panel,
+  _panelSlot: PanelSlot,
+  box: { w: number; h: number },
+  preferred: PlacementPreference,
+  step = SNAP_STEP,
+): { x: number; y: number } {
+  const w = clamp(box.w, 0, 100);
+  const h = clamp(box.h, 0, 100);
+  const maxX = Math.max(0, 100 - w);
+  const maxY = Math.max(0, 100 - h);
+  const prefX = clamp(preferred.x, 0, maxX);
+  const prefY = clamp(preferred.y, 0, maxY);
+  if (!panel.elements.length) return { x: round2(prefX), y: round2(prefY) };
+
+  const xs = new Set<number>([0, round2(maxX), round2(maxX / 2), round2(prefX)]);
+  const ys = new Set<number>([0, round2(maxY), round2(maxY / 2), round2(prefY)]);
+  for (let v = 0; v <= maxX + 0.001; v += step) xs.add(round2(clamp(v, 0, maxX)));
+  for (let v = 0; v <= maxY + 0.001; v += step) ys.add(round2(clamp(v, 0, maxY)));
+  xs.add(round2(maxX));
+  ys.add(round2(maxY));
+
+  let best = { x: round2(prefX), y: round2(prefY) };
+  let bestOverlap = Infinity;
+  let bestDistance = Infinity;
+  for (const y of ys) {
+    for (const x of xs) {
+      const candidate = { x, y, w, h };
+      const overlap = panel.elements.reduce(
+        (sum, el) => sum + overlapArea(candidate, { x: el.x, y: el.y, w: el.w, h: el.h }),
+        0,
+      );
+      const distance = Math.abs(x - prefX) + Math.abs(y - prefY);
+      if (
+        overlap < bestOverlap - 0.001 ||
+        (Math.abs(overlap - bestOverlap) <= 0.001 && distance < bestDistance)
+      ) {
+        bestOverlap = overlap;
+        bestDistance = distance;
+        best = { x, y };
+      }
+    }
+  }
+  return best;
+}
+
+/** 복사해 둔 요소들을 새 ID로 칸에 붙여 넣는다. 40개 상한을 넘으면 null. */
+export function pasteElements(
+  panel: Panel,
+  copies: ComicElement[],
+  panelSlot: PanelSlot = USABLE_BOX,
+): Panel | null {
+  if (!copies.length) return null;
+  if (panel.elements.length + copies.length > MAX_ELEMENTS_PER_PANEL) return null;
+  let working: Panel = { ...panel, elements: [...panel.elements] };
+  let nextZ = working.elements.reduce((max, el) => Math.max(max, el.z), -1) + 1;
+  for (const copy of copies) {
+    const preferred = {
+      x: clamp(copy.x + 4, 0, Math.max(0, 100 - copy.w)),
+      y: clamp(copy.y + 4, 0, Math.max(0, 100 - copy.h)),
+    };
+    const spot = findFreePlacement(working, panelSlot, { w: copy.w, h: copy.h }, preferred);
+    const pasted = clampToPanel(
+      {
+        ...copy,
+        id: newId(),
+        x: spot.x,
+        y: spot.y,
+        z: nextZ,
+      },
+      panelSlot,
+    );
+    nextZ += 1;
+    working = { ...working, elements: [...working.elements, pasted] };
+  }
+  return working;
+}
+
+export type AlignMode = 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom';
+
+/** 선택 요소들을 같은 칸 안에서 정렬한다. 2개 미만이면 원본 배열을 그대로 돌려준다. */
+export function alignElements(elements: ComicElement[], ids: string[], mode: AlignMode): ComicElement[] {
+  const wanted = new Set(ids);
+  const selected = elements.filter((el) => wanted.has(el.id));
+  if (selected.length < 2) return elements;
+  const minX = Math.min(...selected.map((el) => el.x));
+  const maxRight = Math.max(...selected.map((el) => el.x + el.w));
+  const minY = Math.min(...selected.map((el) => el.y));
+  const maxBottom = Math.max(...selected.map((el) => el.y + el.h));
+  const centerXValue = (minX + maxRight) / 2;
+  const centerYValue = (minY + maxBottom) / 2;
+
+  return elements.map((el) => {
+    if (!wanted.has(el.id)) return el;
+    let x = el.x;
+    let y = el.y;
+    if (mode === 'left') x = minX;
+    else if (mode === 'right') x = maxRight - el.w;
+    else if (mode === 'centerX') x = centerXValue - el.w / 2;
+    else if (mode === 'top') y = minY;
+    else if (mode === 'bottom') y = maxBottom - el.h;
+    else if (mode === 'centerY') y = centerYValue - el.h / 2;
+    return clampToPanel({ ...el, x: round2(x), y: round2(y) });
+  });
+}
+
+/** 선택 요소 3개 이상을 가로(x) 또는 세로(y)로 같은 간격이 되게 배치한다. */
+export function distributeElements(
+  elements: ComicElement[],
+  ids: string[],
+  axis: 'x' | 'y',
+): ComicElement[] {
+  const wanted = new Set(ids);
+  const selected = elements.filter((el) => wanted.has(el.id));
+  if (selected.length < 3) return elements;
+  const sizeKey = axis === 'x' ? 'w' : 'h';
+  const posKey = axis === 'x' ? 'x' : 'y';
+  const ordered = [...selected].sort((a, b) => a[posKey] - b[posKey]);
+  const first = ordered[0];
+  const last = ordered[ordered.length - 1];
+  const totalSize = ordered.reduce((sum, el) => sum + el[sizeKey], 0);
+  const span = last[posKey] + last[sizeKey] - first[posKey];
+  const gap = Math.max(0, (span - totalSize) / (ordered.length - 1));
+  const positions = new Map<string, number>();
+  let cursor = first[posKey];
+  for (const el of ordered) {
+    positions.set(el.id, round2(cursor));
+    cursor += el[sizeKey] + gap;
+  }
+  return elements.map((el) => {
+    const next = positions.get(el.id);
+    if (next === undefined) return el;
+    return clampToPanel(
+      axis === 'x' ? { ...el, x: next } : { ...el, y: next },
+    );
+  });
 }
 
 export function getPageBox(el: ComicElement, slot: PanelSlot): PageBox {

@@ -242,3 +242,106 @@ describe('EditorStore', () => {
     store.destroy();
   });
 });
+
+describe('EditorStore 2차 확장', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('같은 칸에서 여러 요소를 토글 선택하고 다른 칸을 누르면 새 선택으로 바뀐다', () => {
+    const { store, project } = makeStore();
+    const slots = slotsForTemplate('four-grid');
+    store.addElement(createElement('figure', {}, slots[0]));
+    const first = store.selectedId as string;
+    store.addElement(createElement('prop', {}, slots[0]));
+    const second = store.selectedId as string;
+    store.selectMany([first, second], project.panels[0].id);
+    expect(store.selectedIds).toEqual([first, second]);
+    expect(store.selectedId).toBe(second);
+    expect(store.getSelectedElements()).toHaveLength(2);
+
+    store.toggleElementSelection(first);
+    expect(store.selectedIds).toEqual([second]);
+    expect(store.selectedId).toBe(second);
+    store.toggleElementSelection(first);
+    expect(store.selectedIds).toEqual([second, first]);
+    expect(store.selectedId).toBe(first);
+
+    // 다른 칸의 요소를 Shift+클릭하면 그 요소 하나만 선택된다
+    store.activePanelId = project.panels[1].id;
+    store.addElement(createElement('figure', {}, slots[1]));
+    const other = store.selectedId as string;
+    store.activePanelId = project.panels[0].id;
+    store.toggleElementSelection(other);
+    expect(store.selectedIds).toEqual([other]);
+    expect(store.activePanelId).toBe(project.panels[1].id);
+    store.destroy();
+  });
+
+  it('apply의 selectIds로 여러 요소를 선택한 채로 둘 수 있다', () => {
+    const { store } = makeStore();
+    const slots = slotsForTemplate('four-grid');
+    const a = createElement('figure', {}, slots[0]);
+    const b = createElement('prop', {}, slots[0]);
+    store.apply(
+      (p) => ({ ...p, panels: p.panels.map((panel, i) => (i === 0 ? { ...panel, elements: [a, b] } : panel)) }),
+      { selectIds: [a.id, b.id], panelId: store.project.panels[0].id, label: '요소 붙여넣기' },
+    );
+    expect(store.selectedIds).toEqual([a.id, b.id]);
+    expect(store.selectedId).toBe(b.id);
+    store.destroy();
+  });
+
+  it('히스토리 라벨과 jumpBack으로 여러 단계를 한 번에 되돌린다', () => {
+    const { store } = makeStore();
+    store.apply((p) => ({ ...p, title: '첫 편집' }), { label: '요소 추가' });
+    store.apply((p) => ({ ...p, title: '둘째 편집' }), { label: '텍스트 입력' });
+    store.apply((p) => ({ ...p, title: '셋째 편집' }), { label: '순서 변경' });
+    expect(store.getHistoryEntries()).toEqual([
+      { stepsBack: 1, label: '순서 변경' },
+      { stepsBack: 2, label: '텍스트 입력' },
+      { stepsBack: 3, label: '요소 추가' },
+    ]);
+    expect(store.jumpBack(2)).toBe(true);
+    expect(store.project.title).toBe('첫 편집');
+    expect(store.getRedoLabels()).toEqual(['텍스트 입력', '순서 변경']);
+    expect(store.canRedo).toBe(true);
+    expect(store.redo()).toBe(true);
+    expect(store.project.title).toBe('둘째 편집');
+    expect(store.getHistoryEntries()[0]).toEqual({ stepsBack: 1, label: '텍스트 입력' });
+    expect(store.jumpBack(0)).toBe(false);
+    expect(store.jumpBack(99)).toBe(true);
+    expect(store.canUndo).toBe(false);
+    store.destroy();
+  });
+
+  it('타이핑·이동 라벨이 히스토리 항목에 남는다', async () => {
+    const { store } = makeStore();
+    store.beginTransaction('요소 이동');
+    store.updateLive((p) => ({ ...p, title: '이동 중' }));
+    store.commitTransaction();
+    store.updateCoalesced((p) => ({ ...p, title: '타이핑' }), '텍스트 입력');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(store.getHistoryEntries().map((e) => e.label)).toEqual(['텍스트 입력', '요소 이동']);
+    store.destroy();
+  });
+
+  it('retrySave는 저장 실패 상태에서 즉시 다시 저장한다', async () => {
+    const save = vi.fn(async () => undefined);
+    save.mockRejectedValueOnce(new Error('quota'));
+    const { store } = makeStore(save);
+    store.apply((p) => ({ ...p, title: '다시 시도' }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(store.saveStatus).toBe('error');
+    expect(store.retrySave()).toBe(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(store.saveStatus).toBe('saved');
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(store.retrySave()).toBe(false);
+    store.destroy();
+  });
+});

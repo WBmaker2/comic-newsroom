@@ -117,6 +117,7 @@ const ICONS = {
   ],
   external: [['path', { d: 'M14 4h6v6 M20 4l-9 9 M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4' }]],
   rotate: [['path', { d: 'M20 12a8 8 0 1 1-2.4-5.7 M20 4v4.5h-4.5' }]],
+  focus: [['path', { d: 'M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5' }]],
   star: [['path', { d: 'M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6-5.4-3-5.4 3 1.1-6-4.5-4.3 6.1-.8z' }]],
 } as const satisfies Record<string, Shape[]>;
 

@@ -1,7 +1,7 @@
 import { appendChildren, clearNode, el, isEditableTarget, type Child } from './dom';
 import { icon } from './icons';
 
-export type ModalSize = 'sm' | 'md' | 'lg' | 'xl';
+export type ModalSize = 'sm' | 'md' | 'lg' | 'xl' | 'xxl';
 
 export interface ModalOptions {
   title: string;

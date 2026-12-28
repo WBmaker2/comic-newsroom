@@ -38,8 +38,10 @@ import {
   listProjects,
   putProject,
 } from '../storage/idb';
+import { deleteProjectSnapshots } from '../storage/snapshots';
 import { renderComicSvg } from '../render/comic-svg';
 import { openCustomNewsModal } from './custom-news';
+import { openExhibitionModal } from './exhibition';
 import { categoryBadge, createNewsCard, exampleBadge, sourceLine, summaryList } from './news-card';
 import { createSiteFooter, createSiteHeader } from './site-header';
 import { clearNode, el, formatUpdatedAt } from './dom';
@@ -100,7 +102,11 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
       el('span', { class: 'tape tape--one' }),
       el('span', { class: 'tape tape--two' }),
       el('div', { class: 'hero-sheet' }, [
-        renderComicSvg(sample, { mode: 'final', idPrefix: 'hero-sample' }) as SVGSVGElement,
+        renderComicSvg(sample, {
+          mode: 'final',
+          idPrefix: 'hero-sample',
+          highContrast: ctx.getSettings().highContrast,
+        }) as SVGSVGElement,
       ]),
       el('span', { class: 'hero-sheet-label' }, '견본 만화 신문 · 4컷'),
     ]),
@@ -299,7 +305,10 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
     }
     try {
       await putProject(imported);
-      if (oldest) await deleteProject(oldest.id);
+      if (oldest) {
+        await deleteProject(oldest.id);
+        await deleteProjectSnapshots(oldest.id).catch(() => undefined);
+      }
       ctx.updateSettings({ lastProjectId: imported.id });
       showToast(`작품 “${imported.title}”을(를) 가져왔어요.`, 'success');
       navigate(`#/editor/${encodeURIComponent(imported.id)}`);
@@ -391,6 +400,16 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
       ]),
       el('div', { class: 'recent-head' }, [
         recentMeta,
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn--outline',
+            'data-testid': 'open-exhibition',
+            on: { click: () => void openExhibitionModal() },
+          },
+          [icon('masthead', 18), '관점 비교 전시'],
+        ),
         el(
           'button',
           {
@@ -522,6 +541,7 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
     if (!ok) return;
     try {
       await deleteProject(project.id);
+      await deleteProjectSnapshots(project.id).catch(() => undefined);
       if (ctx.getSettings().lastProjectId === project.id) {
         ctx.updateSettings({ lastProjectId: null });
       }
@@ -556,7 +576,13 @@ export async function renderHome(container: HTMLElement, ctx: AppContext): Promi
       const thumb = el(
         'div',
         { class: 'project-thumb', 'aria-hidden': 'true' },
-        [renderComicSvg(project, { mode: 'final', idPrefix: `thumb${index}` }) as SVGSVGElement],
+        [
+          renderComicSvg(project, {
+            mode: 'final',
+            idPrefix: `thumb${index}`,
+            highContrast: ctx.getSettings().highContrast,
+          }) as SVGSVGElement,
+        ],
       );
       const templateLabel =
         project.templateId === 'poster'

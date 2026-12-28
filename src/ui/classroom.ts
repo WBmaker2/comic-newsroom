@@ -1,8 +1,17 @@
 import type { AppContext, MountedView } from '../app/context';
-import { prepareWallGuidePrint, printWallGuide } from '../export/wall-guide';
+import {
+  WALL_LAYOUTS,
+  getWallLayout,
+  prepareWallBannerPrint,
+  prepareWallGuidePrint,
+  type WallLayoutId,
+} from '../export/wall-guide';
+import { prepareFeedbackCardsPrint } from '../export/feedback-cards';
+import { cleanText, containsPersonalPattern } from '../domain/news';
 import { clearNode, el } from './dom';
 import { icon } from './icons';
 import { openPromptCardsModal } from './prompt-cards';
+import { openModal } from './modal';
 import { createSiteFooter, createSiteHeader } from './site-header';
 
 interface FlowStep {
@@ -89,27 +98,146 @@ export async function renderClassroom(container: HTMLElement, ctx: AppContext): 
     ),
   );
 
+  let selectedLayout: WallLayoutId = '4x2';
+  let lastPrint: () => void = () => prepareWallGuidePrint(selectedLayout);
+  const wallIntro = el('p');
+  const wallChecklist = el('ul', { class: 'check-list' });
+  const wallLayoutNote = el('p', { class: 'helper-text wall-layout-note' });
+  const wallDiagram = el('div', { class: 'wall-diagram wall-diagram--cols-4' });
+  const layoutButtons: HTMLButtonElement[] = [];
+
+  const updateWallLayout = (layoutId: WallLayoutId): void => {
+    selectedLayout = layoutId;
+    const info = getWallLayout(layoutId);
+    lastPrint = () => prepareWallGuidePrint(selectedLayout);
+    layoutButtons.forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.layout === layoutId));
+    });
+    wallIntro.textContent =
+      info.rows === 1
+        ? `각자 완성한 만화 신문을 A4 세로로 인쇄해 ${info.columns}장을 가로로 나란히 붙이면 ${info.sheets}편이 모인 작은 벽보가 완성돼요. 벽보 가이드에는 순서와 준비물이 한 장으로 정리되어 있어요.`
+        : `각자 완성한 만화 신문을 A4 세로로 인쇄해 ${info.columns}장을 가로로, ${info.rows}줄을 세로로 붙이면 ${info.sheets}편이 모인 학급 벽보가 완성돼요. 벽보 가이드에는 순서와 준비물이 한 장으로 정리되어 있어요.`;
+    clearNode(wallChecklist);
+    for (const text of [
+      `A4 세로 인쇄 ${info.sheets}장 · ${info.boardTitle}`,
+      `완성 크기: ${info.sizeLabel} (간격 포함)`,
+      '작품 순서는 자유롭게, 가운데에 학급 제목 현수막을 붙여요',
+      '벽보 가이드는 A4 1장으로 나오며 화면에는 나오지 않아요',
+    ]) {
+      wallChecklist.appendChild(el('li', {}, text));
+    }
+    wallLayoutNote.textContent = `추천: ${info.recommended}`;
+    wallDiagram.className = `wall-diagram wall-diagram--cols-${info.columns}`;
+    wallDiagram.setAttribute(
+      'aria-label',
+      `${info.boardTitle} 벽보 배치도: 1번부터 ${info.sheets}번까지 A4 작품 ${info.sheets}장`,
+    );
+    clearNode(wallDiagram);
+    for (let i = 0; i < info.sheets; i += 1) {
+      wallDiagram.appendChild(
+        el('div', { class: 'wall-sheet' }, [
+          el('span', { class: 'wall-sheet-num', 'aria-hidden': 'true' }, String(i + 1)),
+          el('span', { class: 'wall-sheet-title', 'aria-hidden': 'true' }, '작품'),
+        ]),
+      );
+    }
+  };
+
+  const layoutPicker = el(
+    'div',
+    { class: 'seg wall-layout-picker', role: 'group', 'aria-label': '벽보 배치 고르기' },
+    WALL_LAYOUTS.map((layout) => {
+      const button = el(
+        'button',
+        {
+          type: 'button',
+          class: 'seg-btn seg-btn--stack wall-layout-btn',
+          'aria-pressed': String(layout.id === selectedLayout),
+          dataset: { layout: layout.id, testid: `wall-layout-${layout.id}` },
+          on: { click: () => updateWallLayout(layout.id) },
+        },
+        [
+          el('span', { class: 'seg-btn-main' }, layout.label),
+          el('span', { class: 'seg-btn-sub' }, `A4 ${layout.sheets}장`),
+        ],
+      ) as HTMLButtonElement;
+      layoutButtons.push(button);
+      return button;
+    }),
+  );
+
+  const openBannerModal = (): void => {
+    const error = el('div', { class: 'field-error', role: 'alert', hidden: true });
+    const titleInput = el('input', {
+      type: 'text',
+      id: 'banner-title',
+      class: 'input',
+      maxlength: 20,
+      value: '우리 반 만화 신문',
+      placeholder: '예: 5학년 2반 만화 신문',
+      autocomplete: 'off',
+      'data-testid': 'banner-title-input',
+    }) as HTMLInputElement;
+    const printBtn = el(
+      'button',
+      {
+        type: 'button',
+        class: 'btn btn--accent',
+        'data-testid': 'banner-print',
+        on: {
+          click: () => {
+            const title = cleanText(titleInput.value, 20) || '우리 반 만화 신문';
+            if (containsPersonalPattern(title)) {
+              error.textContent = '연락처나 이름은 빼고 적어 주세요. 현수막 제목에는 개인정보를 넣지 않아요.';
+              error.hidden = false;
+              return;
+            }
+            bannerModal.close();
+            lastPrint = () => prepareWallBannerPrint(title);
+            prepareWallBannerPrint(title);
+            window.print();
+          },
+        },
+      },
+      [icon('printer', 18), '현수막 인쇄'],
+    );
+    const bannerModal = openModal({
+      title: '학급 제목 현수막 인쇄',
+      size: 'md',
+      content: el('div', {}, [
+        el('p', { class: 'modal-lead' }, '벽보 가운데나 위쪽에 붙일 학급 제목 현수막을 A4 세로 1장으로 인쇄해요. 점선을 따라 잘라 붙이면 돼요.'),
+        el('div', { class: 'field' }, [
+          el('label', { class: 'field-label', for: 'banner-title' }, '현수막 제목 (최대 20자)'),
+          titleInput,
+          el('p', { class: 'helper-text' }, '예: 5학년 2반 만화 신문, 우리 반 이야기'),
+          error,
+        ]),
+      ]),
+      footer: [
+        el('button', { type: 'button', class: 'btn btn--outline', on: { click: () => bannerModal.close() } }, '취소'),
+        printBtn,
+      ],
+      initialFocus: () => titleInput,
+    });
+  };
+
   const wallSection = el('section', { class: 'class-section wall-kit', id: 'wall-kit', 'aria-labelledby': 'wall-heading' }, [
     el('div', { class: 'section-heading' }, [
       el('div', {}, [
         el('p', { class: 'eyebrow' }, '오프라인 전시 키트'),
         el('h2', { id: 'wall-heading' }, '학급 만화 신문 벽보 만들기'),
       ]),
-      el('p', { class: 'section-meta' }, '4열 × 2행 · A4 8장'),
+      el('p', { class: 'section-meta' }, '4×2 · 3×2 · 2×1 배치'),
     ]),
     el('div', { class: 'wall-kit-grid' }, [
       el('div', { class: 'wall-kit-copy' }, [
-        el('p', {}, '각자 완성한 만화 신문을 A4 세로로 인쇄해 4장을 가로로, 2줄을 세로로 붙이면 8편이 모인 학급 벽보가 완성돼요. 벽보 가이드에는 순서와 준비물이 한 장으로 정리되어 있어요.'),
-        el(
-          'ul',
-          { class: 'check-list' },
-          [
-            'A4 세로 인쇄 8장 · 4열 × 2행',
-            '완성 크기: 약 84cm × 59cm (간격 포함)',
-            '작품 순서는 자유롭게, 가운데에 학급 이름을 붙여요',
-            '인쇄 키트는 A4 1장으로 나오며 화면에는 나오지 않아요',
-          ].map((text) => el('li', {}, text)),
-        ),
+        el('div', { class: 'field wall-layout-field' }, [
+          el('span', { class: 'field-label' }, '벽보 배치 고르기'),
+          layoutPicker,
+        ]),
+        wallIntro,
+        wallChecklist,
+        wallLayoutNote,
         el('div', { class: 'wall-kit-actions' }, [
           el(
             'button',
@@ -117,9 +245,40 @@ export async function renderClassroom(container: HTMLElement, ctx: AppContext): 
               type: 'button',
               class: 'btn btn--accent btn--lg btn-pulse',
               'data-testid': 'print-wall-guide',
-              on: { click: () => printWallGuide() },
+              on: {
+                click: () => {
+                  prepareWallGuidePrint(selectedLayout);
+                  window.print();
+                },
+              },
             },
             [icon('printer', 20), '벽보 가이드 인쇄'],
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn--outline btn--lg',
+              'data-testid': 'open-banner-modal',
+              on: { click: () => openBannerModal() },
+            },
+            [icon('masthead', 20), '학급 제목 현수막 인쇄'],
+          ),
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn--outline btn--lg',
+              'data-testid': 'print-feedback-cards',
+              on: {
+                click: () => {
+                  lastPrint = prepareFeedbackCardsPrint;
+                  prepareFeedbackCardsPrint();
+                  window.print();
+                },
+              },
+            },
+            [icon('bubble', 20), '동료 피드백 카드 인쇄'],
           ),
           el(
             'button',
@@ -132,18 +291,10 @@ export async function renderClassroom(container: HTMLElement, ctx: AppContext): 
           ),
         ]),
       ]),
-      el(
-        'div',
-        { class: 'wall-diagram', role: 'img', 'aria-label': '4열 2행 벽보 배치도: 1번부터 8번까지 A4 작품 여덟 장' },
-        Array.from({ length: 8 }, (_, index) =>
-          el('div', { class: 'wall-sheet' }, [
-            el('span', { class: 'wall-sheet-num', 'aria-hidden': 'true' }, String(index + 1)),
-            el('span', { class: 'wall-sheet-title', 'aria-hidden': 'true' }, '작품'),
-          ]),
-        ),
-      ),
+      wallDiagram,
     ]),
   ]);
+  updateWallLayout('4x2');
 
   const main = el('main', { class: 'page classroom-page', id: 'main-content' }, [
     el('section', { class: 'class-hero' }, [
@@ -251,7 +402,7 @@ export async function renderClassroom(container: HTMLElement, ctx: AppContext): 
     el('div', { class: 'site-shell' }, [createSiteHeader(ctx, 'classroom'), main, createSiteFooter()]),
   );
 
-  ctx.setPrintProvider(() => prepareWallGuidePrint());
+  ctx.setPrintProvider(() => lastPrint());
 
   return {
     cleanup: () => {

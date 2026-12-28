@@ -91,6 +91,8 @@ export type EffectKind =
 
 export type ElementType = 'figure' | 'bubble' | 'caption' | 'prop' | 'effect';
 
+export type TruthTag = 'fact' | 'imagination';
+
 export interface ElementBase {
   id: string;
   type: ElementType;
@@ -101,6 +103,7 @@ export interface ElementBase {
   rot: number;
   z: number;
   flipX?: boolean;
+  truthTag?: TruthTag;
 }
 
 export interface FigureElement extends ElementBase {
@@ -116,6 +119,7 @@ export interface BubbleElement extends ElementBase {
   text: string;
   fontSize?: number;
   vertical?: boolean;
+  autoTail?: boolean;
 }
 
 export interface CaptionElement extends ElementBase {
@@ -143,10 +147,19 @@ export type ComicElement =
   | PropElement
   | EffectElement;
 
+export interface PanelStoryboard {
+  who: string;
+  where: string;
+  what: string;
+  why: string;
+}
+
 export interface Panel {
   id: string;
   background: PanelBackground;
   elements: ComicElement[];
+  truthTag?: TruthTag;
+  storyboard?: PanelStoryboard;
 }
 
 export type TemplateId =
@@ -184,10 +197,21 @@ export interface ComicProject {
   version: 1;
 }
 
+export interface ProjectSnapshot {
+  id: string;
+  projectId: string;
+  /** 복원 지점이 만들어진 시각. */
+  createdAt: number;
+  /** 같은 간격 안에서 내용이 갱신된 마지막 시각. */
+  updatedAt: number;
+  project: ComicProject;
+}
+
 export interface Settings {
   fontSize: 'normal' | 'large' | 'xlarge';
   reducedMotion: boolean;
   lastProjectId: string | null;
+  highContrast: boolean;
 }
 
 export type HandleId = 'nw' | 'ne' | 'sw' | 'se' | 'rotate';

@@ -9,6 +9,13 @@ export interface EditorKeyboardCallbacks {
   undo(): void;
   redo(): void;
   deselect(): void;
+  selectPrevPanel(): void;
+  selectNextPanel(): void;
+  bringToFront(): void;
+  sendToBack(): void;
+  selectAllInPanel(): void;
+  copySelected(): void;
+  pasteCopied(): void;
 }
 
 /**
@@ -24,6 +31,20 @@ export function attachEditorKeyboard(callbacks: EditorKeyboardCallbacks): () => 
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key;
 
+    // 칸 이동은 선택 여부와 상관없이 PageUp/PageDown으로 한다.
+    if (!mod && !event.altKey) {
+      if (key === 'PageUp') {
+        event.preventDefault();
+        callbacks.selectPrevPanel();
+        return;
+      }
+      if (key === 'PageDown') {
+        event.preventDefault();
+        callbacks.selectNextPanel();
+        return;
+      }
+    }
+
     if (mod && !event.altKey) {
       const lower = key.toLowerCase();
       if (lower === 'z') {
@@ -35,6 +56,22 @@ export function attachEditorKeyboard(callbacks: EditorKeyboardCallbacks): () => 
       if (lower === 'y') {
         event.preventDefault();
         callbacks.redo();
+        return;
+      }
+      if (lower === 'a') {
+        event.preventDefault();
+        callbacks.selectAllInPanel();
+        return;
+      }
+      if (lower === 'c') {
+        if (!callbacks.hasSelection()) return;
+        event.preventDefault();
+        callbacks.copySelected();
+        return;
+      }
+      if (lower === 'v') {
+        event.preventDefault();
+        callbacks.pasteCopied();
         return;
       }
       if (lower === 'd') {
@@ -70,6 +107,18 @@ export function attachEditorKeyboard(callbacks: EditorKeyboardCallbacks): () => 
       case 'Escape': {
         event.preventDefault();
         callbacks.deselect();
+        return;
+      }
+      case '[': {
+        if (mod || event.altKey) return;
+        event.preventDefault();
+        callbacks.sendToBack();
+        return;
+      }
+      case ']': {
+        if (mod || event.altKey) return;
+        event.preventDefault();
+        callbacks.bringToFront();
         return;
       }
       default:

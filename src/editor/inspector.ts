@@ -5,6 +5,7 @@ import type {
   ComicProject,
   FigureElement,
   PanelBackground,
+  TruthTag,
 } from '../domain/types';
 import {
   BUBBLE_KIND_LABELS,
@@ -19,8 +20,10 @@ import {
   PROP_ORDER,
   TAIL_LABELS,
   TAIL_ORDER,
+  TRUTH_TAG_LABELS,
+  TRUTH_TAG_ORDER,
 } from '../domain/labels';
-import { backgroundKey, elementBaseLabel, textCount } from '../domain/elements';
+import { backgroundKey, elementBaseLabel, textCount, type AlignMode } from '../domain/elements';
 import {
   BUBBLE_FONT_DEFAULT,
   BUBBLE_FONT_MAX,
@@ -39,7 +42,7 @@ import { icon } from '../ui/icons';
 
 export type MastheadField = 'paperName' | 'authorAlias' | 'title' | 'subtitle';
 export type GeometryField = 'x' | 'y' | 'w' | 'h' | 'rot';
-export type InspectorAction = 'front' | 'back' | 'duplicate' | 'delete' | 'flip';
+export type InspectorAction = 'front' | 'back' | 'duplicate' | 'delete' | 'flip' | 'copy' | 'paste';
 
 export interface PatchOptions {
   coalesce?: boolean;
@@ -66,6 +69,7 @@ export interface InspectorCallbacks {
   getSelected(): ComicElement | null;
   getSelectedName(): string | null;
   getActivePanelId(): string;
+  getSelectedIds(): string[];
   onTextInput(id: string, text: string): TextInputResult;
   onPatchElement(id: string, patch: Record<string, unknown>, opts?: PatchOptions): void;
   onGeometry(field: GeometryField, value: number): void;
@@ -73,6 +77,13 @@ export interface InspectorCallbacks {
   onBackground(background: PanelBackground): void;
   onMastheadInput(field: MastheadField, value: string): MastheadInputResult;
   onOpenPrompts(): void;
+  onPanelTruthTag(tag: TruthTag | null): void;
+  onAlign(mode: AlignMode): void;
+  onDistribute(axis: 'x' | 'y'): void;
+  onOpenStoryboard(): void;
+  onOpenTemplateChange(): void;
+  onCutCardExport(): void;
+  onCutCardImport(): void;
 }
 
 interface GeometryInputs {
@@ -156,12 +167,19 @@ export class Inspector {
       panel.elements.some((element) => element.id === selected.id),
     );
     const name = this.cbs.getSelectedName() ?? elementBaseLabel(selected.type);
+    const selectedIds = this.cbs.getSelectedIds();
+    const multi = selectedIds.length > 1;
     this.root.appendChild(
       h('div', { class: 'inspector-head' }, [
-        h('p', { class: 'eyebrow' }, `속성 · ${panelIndex + 1}번째 칸`),
+        h('p', { class: 'eyebrow' }, `속성 · ${panelIndex + 1}번째 칸${multi ? ` · ${selectedIds.length}개 선택` : ''}`),
         h('h2', { class: 'inspector-title', id: 'inspector-title', tabindex: '-1' }, name),
       ]),
     );
+    if (multi) {
+      this.root.appendChild(
+        h('p', { class: 'helper-text inspector-multi-note' }, '여러 요소를 골랐어요. 이동·정렬·복제·삭제·복사는 함께 적용되고, 속성 입력은 주 선택 요소에 적용돼요.'),
+      );
+    }
 
     if (selected.type === 'figure') this.buildFigureFields(selected);
     else if (selected.type === 'bubble') this.buildBubbleFields(selected);
@@ -169,8 +187,110 @@ export class Inspector {
     else if (selected.type === 'prop') this.buildPropFields(selected);
     else this.buildEffectFields(selected);
 
+    this.buildTruthTagSection(selected);
+    if (multi) this.buildAlignSection(selectedIds.length);
     this.buildGeometrySection(selected);
     this.buildActionSection(selected);
+  }
+
+  private buildTruthTagSection(selected: ComicElement): void {
+    const current = selected.truthTag ?? null;
+    const options: Array<{ value: TruthTag | null; label: string; testId: string }> = [
+      { value: null, label: '표시 없음', testId: 'truth-none' },
+      ...TRUTH_TAG_ORDER.map((tag) => ({
+        value: tag as TruthTag | null,
+        label: TRUTH_TAG_LABELS[tag],
+        testId: `truth-${tag}`,
+      })),
+    ];
+    const buttons = options.map((option) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'seg-btn',
+          'aria-pressed': String(current === option.value),
+          'data-testid': option.testId,
+          on: {
+            click: () => {
+              this.cbs.onPatchElement(
+                selected.id,
+                { truthTag: option.value ?? undefined },
+                { coalesce: false },
+              );
+              buttons.forEach((btn, idx) => {
+                btn.setAttribute('aria-pressed', String(options[idx].value === option.value));
+              });
+            },
+          },
+        },
+        option.label,
+      ),
+    );
+    this.root.appendChild(
+      h('section', { class: 'inspector-section' }, [
+        h('h3', { class: 'inspector-section-title' }, '사실·상상 표시'),
+        h('p', { class: 'helper-text' }, '이 요소가 확인 가능한 사실인지, 상상·과장인지 표시해요. 미리보기와 인쇄물에 작은 배지와 범례가 붙어요.'),
+        h('div', { class: 'seg seg--three', role: 'group', 'aria-label': '사실·상상 표시' }, buttons),
+      ]),
+    );
+  }
+
+  private buildAlignSection(count: number): void {
+    const alignDefs: Array<{ mode: AlignMode; label: string }> = [
+      { mode: 'left', label: '왼쪽' },
+      { mode: 'centerX', label: '가운데' },
+      { mode: 'right', label: '오른쪽' },
+      { mode: 'top', label: '위' },
+      { mode: 'centerY', label: '중간' },
+      { mode: 'bottom', label: '아래' },
+    ];
+    const grid = h(
+      'div',
+      { class: 'align-grid' },
+      alignDefs.map((def) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn--outline btn--sm align-btn',
+            'data-testid': `align-${def.mode}`,
+            on: { click: () => this.cbs.onAlign(def.mode) },
+          },
+          def.label,
+        ),
+      ),
+    );
+    const distGrid = h('div', { class: 'align-grid align-grid--two' }, [
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn--outline btn--sm align-btn',
+          'data-testid': 'distribute-x',
+          on: { click: () => this.cbs.onDistribute('x') },
+        },
+        '가로 균등',
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn--outline btn--sm align-btn',
+          'data-testid': 'distribute-y',
+          on: { click: () => this.cbs.onDistribute('y') },
+        },
+        '세로 균등',
+      ),
+    ]);
+    this.root.appendChild(
+      h('section', { class: 'inspector-section' }, [
+        h('h3', { class: 'inspector-section-title' }, `정렬 · 균등 배분 (${count}개)`),
+        grid,
+        distGrid,
+        h('p', { class: 'helper-text' }, '균등 배분은 3개 이상을 골랐을 때 양 끝 요소를 기준으로 간격을 맞춰요.'),
+      ]),
+    );
   }
 
   private selectField(
@@ -325,16 +445,46 @@ export class Inspector {
   }
 
   private buildBubbleFields(el: BubbleElement): void {
+    const autoHelper = h(
+      'p',
+      { class: 'helper-text' },
+      '자동 맞춤을 켜면 같은 칸에서 가장 가까운 스틱맨 쪽으로 꼬리가 따라가요. 방향 버튼을 누르면 자동 맞춤이 꺼져요.',
+    );
+    autoHelper.hidden = el.autoTail !== true;
+    const autoCheckbox = h('input', {
+      type: 'checkbox',
+      id: 'insp-auto-tail',
+      checked: el.autoTail === true,
+      'data-testid': 'bubble-auto-tail',
+      on: {
+        change: (event) => {
+          const checked = (event.currentTarget as HTMLInputElement).checked;
+          autoHelper.hidden = !checked;
+          this.cbs.onPatchElement(el.id, { autoTail: checked }, { coalesce: false });
+        },
+      },
+    });
     const tailButtons = TAIL_ORDER.map((tail) =>
       h(
         'button',
         {
           type: 'button',
           class: 'seg-btn seg-btn--tail',
-          'aria-pressed': String(el.tail === tail),
+          'aria-pressed': String(el.tail === tail && el.autoTail !== true),
           'aria-label': `꼬리 방향: ${TAIL_LABELS[tail]}`,
           dataset: { tail, testid: `tail-${tail}` },
-          on: { click: () => this.cbs.onPatchElement(el.id, { tail }) },
+          on: {
+            click: (event) => {
+              autoCheckbox.checked = false;
+              autoHelper.hidden = true;
+              tailButtons.forEach((btn) => {
+                btn.setAttribute('aria-pressed', String(btn.dataset.tail === tail));
+              });
+              const target = event.currentTarget as HTMLElement;
+              target.setAttribute('aria-pressed', 'true');
+              this.cbs.onPatchElement(el.id, { tail, autoTail: false });
+            },
+          },
         },
         [
           h('span', { class: `tail-arrow tail-arrow--${tail}`, 'aria-hidden': 'true' }, icon('arrowDown', 16)),
@@ -354,6 +504,11 @@ export class Inspector {
       h('div', { class: 'field' }, [
         h('span', { class: 'field-label' }, '꼬리 방향'),
         h('div', { class: 'seg seg--two seg--tails', role: 'group', 'aria-label': '말풍선 꼬리 방향' }, tailButtons),
+        h('label', { class: 'check-row check-row--compact', for: 'insp-auto-tail' }, [
+          autoCheckbox,
+          h('span', {}, '꼬리 자동 맞춤 (가까운 스틱맨을 향해요)'),
+        ]),
+        autoHelper,
       ]),
       this.buildTextArea(el, BUBBLE_MAX_CHARS, 'bubble-text'),
       this.buildFontAndVertical(el, true),
@@ -472,7 +627,7 @@ export class Inspector {
   private buildActionSection(selected: ComicElement): void {
     const actionButton = (
       label: string,
-      iconName: 'arrowUp' | 'arrowDown' | 'copy' | 'trash',
+      iconName: 'arrowUp' | 'arrowDown' | 'copy' | 'plus' | 'trash',
       testId: string,
       action: InspectorAction,
       extraClass = '',
@@ -494,9 +649,11 @@ export class Inspector {
       h('section', { class: 'inspector-section' }, [
         h('h3', { class: 'inspector-section-title' }, '순서와 편집'),
         h('div', { class: 'action-grid' }, [
-          actionButton('앞으로', 'arrowUp', 'layer-front', 'front', '', '맨 앞으로 가져오기'),
-          actionButton('뒤로', 'arrowDown', 'layer-back', 'back', '', '맨 뒤로 보내기'),
+          actionButton('앞으로', 'arrowUp', 'layer-front', 'front', '', '맨 앞으로 가져오기 (])'),
+          actionButton('뒤로', 'arrowDown', 'layer-back', 'back', '', '맨 뒤로 보내기 ([)'),
           actionButton('복제', 'copy', 'element-duplicate', 'duplicate', '', '선택한 요소 복제 (Ctrl/⌘+D)'),
+          actionButton('복사', 'copy', 'element-copy', 'copy', '', '선택한 요소 복사 (Ctrl/⌘+C)'),
+          actionButton('붙여넣기', 'plus', 'element-paste', 'paste', '', '복사한 요소를 이 칸에 붙여넣기 (Ctrl/⌘+V)'),
           actionButton('삭제', 'trash', 'element-delete', 'delete', 'btn--danger-outline', '선택한 요소 삭제 (Delete)'),
         ]),
       ]),
@@ -526,11 +683,78 @@ export class Inspector {
           button.setAttribute('aria-pressed', String(button.dataset.bgKey === key));
         });
       }, `${panelIndex + 1}번째 칸 배경 고르기`);
+
+      const panelTruthOptions: Array<{ value: TruthTag | null; label: string; testId: string }> = [
+        { value: null, label: '표시 없음', testId: 'panel-truth-none' },
+        ...TRUTH_TAG_ORDER.map((tag) => ({
+          value: tag as TruthTag | null,
+          label: TRUTH_TAG_LABELS[tag],
+          testId: `panel-truth-${tag}`,
+        })),
+      ];
+      const panelTruthButtons = panelTruthOptions.map((option) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'seg-btn',
+            'aria-pressed': String((panel.truthTag ?? null) === option.value),
+            'data-testid': option.testId,
+            on: {
+              click: () => {
+                this.cbs.onPanelTruthTag(option.value);
+                panelTruthButtons.forEach((btn, idx) => {
+                  btn.setAttribute('aria-pressed', String(panelTruthOptions[idx].value === option.value));
+                });
+              },
+            },
+          },
+          option.label,
+        ),
+      );
+
       this.root.appendChild(
         h('section', { class: 'inspector-section' }, [
           h('h3', { class: 'inspector-section-title' }, `${panelIndex + 1}번째 칸 배경`),
           h('p', { class: 'helper-text' }, '캔버스에서 다른 칸을 누르면 그 칸의 배경을 바꿀 수 있어요.'),
           picker,
+        ]),
+      );
+
+      this.root.appendChild(
+        h('section', { class: 'inspector-section' }, [
+          h('h3', { class: 'inspector-section-title' }, `${panelIndex + 1}번째 칸 사실·상상 표시`),
+          h('p', { class: 'helper-text' }, '이 칸 전체가 사실을 전하는 장면인지, 상상·과장된 장면인지 표시해요. 인쇄물에 작은 배지로 붙어요.'),
+          h('div', { class: 'seg seg--three', role: 'group', 'aria-label': '칸 사실·상상 표시' }, panelTruthButtons),
+        ]),
+      );
+
+      this.root.appendChild(
+        h('section', { class: 'inspector-section' }, [
+          h('h3', { class: 'inspector-section-title' }, '모둠 협동: 컷 카드'),
+          h('p', { class: 'helper-text' }, '이 칸을 컷 카드 JSON으로 내보내 친구에게 건네거나, 친구가 만든 컷 카드를 이 칸에 넣어요. 가져오면 이 칸의 배경·요소·표시·메모가 컷 카드 내용으로 바뀌어요.'),
+          h('div', { class: 'cut-card-actions' }, [
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'btn btn--outline btn--block',
+                'data-testid': 'export-cut-card',
+                on: { click: () => this.cbs.onCutCardExport() },
+              },
+              [icon('fileJson', 18), '이 칸을 컷 카드로 내보내기'],
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                class: 'btn btn--outline btn--block',
+                'data-testid': 'import-cut-card',
+                on: { click: () => this.cbs.onCutCardImport() },
+              },
+              [icon('download', 18), '컷 카드 가져와 이 칸에 넣기'],
+            ),
+          ]),
         ]),
       );
     }
@@ -559,17 +783,39 @@ export class Inspector {
 
     this.root.appendChild(
       h('section', { class: 'inspector-section' }, [
-        h('h3', { class: 'inspector-section-title' }, '이야기가 막힐 때'),
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'btn btn--outline btn--block',
-            'data-testid': 'inspector-prompts',
-            on: { click: () => this.cbs.onOpenPrompts() },
-          },
-          [icon('sparkles', 18), '이야기 프롬프트 카드 열기'],
-        ),
+        h('h3', { class: 'inspector-section-title' }, '작업 도구와 이야기 도우미'),
+        h('div', { class: 'inspector-quick-actions' }, [
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn--outline btn--block',
+              'data-testid': 'inspector-storyboard',
+              on: { click: () => this.cbs.onOpenStoryboard() },
+            },
+            [icon('book', 18), '스토리보드 메모 적기'],
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn--outline btn--block',
+              'data-testid': 'inspector-template',
+              on: { click: () => this.cbs.onOpenTemplateChange() },
+            },
+            [icon('masthead', 18), '템플릿 바꾸기'],
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn btn--outline btn--block',
+              'data-testid': 'inspector-prompts',
+              on: { click: () => this.cbs.onOpenPrompts() },
+            },
+            [icon('sparkles', 18), '이야기 프롬프트 카드 열기'],
+          ),
+        ]),
         h('p', { class: 'helper-text' }, '관점을 바꾸면 같은 소식도 새로운 첫 컷이 보여요.'),
       ]),
     );

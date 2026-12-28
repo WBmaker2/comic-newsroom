@@ -5,6 +5,7 @@ import type {
   Panel,
   PanelBackground,
   PanelSlot,
+  TruthTag,
 } from '../domain/types';
 import { EditorStore, type SaveStatus, type StoreEvent } from '../app/store';
 import {
@@ -12,15 +13,19 @@ import {
   CAPTION_MAX_CHARS,
   autoSizeElement,
   clamp,
-  round2,
 } from '../domain/layout';
 import {
+  alignElements,
   buildElementNames,
-  duplicateElement,
+  clampToPanel,
+  distributeElements,
+  duplicateElements,
   elementBaseLabel,
-  removePanelElement,
+  findFreePlacement,
+  pasteElements,
   reorderZ,
   textCount,
+  type AlignMode,
 } from '../domain/elements';
 import {
   cleanText,
@@ -33,6 +38,7 @@ import {
   PROJECT_LIMITS,
   updateElementInProject,
 } from '../domain/project';
+import { getTemplate } from '../domain/templates';
 import { slotsForTemplate } from '../domain/templates';
 import {
   type BubbleDraft,
@@ -54,22 +60,35 @@ import {
   type TextInputResult,
 } from '../editor/inspector';
 import { renderComicSvg } from '../render/comic-svg';
-import { renderToolPanel, type ToolId } from './toolbar';
+import { renderToolPanel, type MoreAction, type ToolId } from './toolbar';
 import { renderElementList } from './element-list';
 import { openPreviewModal } from './preview';
 import { openPromptCardsModal } from './prompt-cards';
+import { openTemplateChangeModal } from './template-change';
+import { openStoryboardModal } from './storyboard';
+import { openHistoryModal } from './history-panel';
+import { openSnapshotsModal } from './snapshots';
+import { openTranscriptModal } from './transcript';
+import { openExhibitionModal } from './exhibition';
 import { createFlowHeader, createNotFound } from './flow-chrome';
 import { announce, clearNode, el } from './dom';
 import { icon } from './icons';
-import { openMessageDialog } from './modal';
+import { openConfirm, openMessageDialog } from './modal';
 import { showToast } from './toast';
 import { getProject, putProject } from '../storage/idb';
+import { recordProjectSnapshot } from '../storage/snapshots';
 import { downloadProjectPng } from '../export/png';
 import {
   projectExportFilename,
   serializeProject,
 } from '../export/project-json';
-import { downloadTextFile } from '../export/download';
+import { compactDateLabel, downloadTextFile } from '../export/download';
+import {
+  MAX_CUT_CARD_BYTES,
+  mergeCutIntoProject,
+  parseCutCardImport,
+  serializeCutCard,
+} from '../export/cut-card';
 import { prepareComicPrint, printComic } from '../export/print';
 
 const SAVE_ERROR_TEXT = '이 기기 저장 공간이 부족해요. 사용하지 않는 작품을 정리해 주세요.';
@@ -194,6 +213,11 @@ export async function renderEditor(
   const store = new EditorStore(loadedProject, {
     save: async (next) => {
       await putProject(next);
+      try {
+        await recordProjectSnapshot(next);
+      } catch {
+        // 복원 지점 저장 실패가 본 저장을 막지 않게 한다.
+      }
     },
     saveDelayMs: 1000,
     historyDelayMs: 500,
@@ -205,6 +229,21 @@ export async function renderEditor(
 
   const dom = buildEditorSkeleton();
   container.appendChild(dom.shell);
+  const cutCardFileInput = el('input', {
+    type: 'file',
+    accept: '.json,application/json',
+    class: 'visually-hidden-file',
+    tabindex: '-1',
+    'aria-hidden': 'true',
+    'data-testid': 'cut-card-file',
+  }) as HTMLInputElement;
+  dom.shell.appendChild(cutCardFileInput);
+  cutCardFileInput.addEventListener('change', () => {
+    const file = cutCardFileInput.files?.[0];
+    cutCardFileInput.value = '';
+    if (file) void handleCutCardFile(file);
+  });
+  void recordProjectSnapshot(loadedProject).catch(() => undefined);
 
   // ── 상단 바 ──────────────────────────────────────────────
   const titleEl = el('strong', { class: 'topbar-title', 'data-testid': 'editor-title' }, loadedProject.title);
@@ -232,6 +271,72 @@ export async function renderEditor(
     if (status === 'error') dom.saveErrorBanner.hidden = false;
     else if (status === 'saved') dom.saveErrorBanner.hidden = true;
   };
+  const saveRetryBtn = el(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn--sm save-retry-btn',
+      'data-testid': 'save-retry',
+      on: {
+        click: () => {
+          if (store.retrySave()) announce('저장을 다시 시도해요.');
+        },
+      },
+    },
+    [icon('refresh', 16), '다시 시도'],
+  );
+  dom.saveErrorBanner.appendChild(saveRetryBtn);
+
+  let focusMode = false;
+  const focusBtn = el(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn--ghost btn--icon topbar-icon-btn',
+      'aria-label': '집중 모드',
+      'aria-pressed': 'false',
+      title: '집중 모드 — 도구와 목록을 숨기고 캔버스를 크게 봐요',
+      'data-testid': 'focus-mode-toggle',
+      on: {
+        click: () => {
+          focusMode = !focusMode;
+          dom.shell.classList.toggle('is-focus-mode', focusMode);
+          focusBtn.setAttribute('aria-pressed', String(focusMode));
+          announce(
+            focusMode
+              ? '집중 모드를 켰어요. 캔버스를 크게 보고 속성 패널로 편집해요.'
+              : '집중 모드를 껐어요.',
+          );
+        },
+      },
+    },
+    icon('focus', 20),
+  ) as HTMLButtonElement;
+
+  const historyBtn = el(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn--ghost btn--icon topbar-icon-btn',
+      'aria-label': '편집 기록',
+      title: '편집 기록',
+      'data-testid': 'history-open',
+      on: { click: () => openHistoryModal(store) },
+    },
+    icon('history', 20),
+  );
+  const snapshotsBtn = el(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn--ghost btn--icon topbar-icon-btn',
+      'aria-label': '복원 지점',
+      title: '복원 지점',
+      'data-testid': 'snapshots-open',
+      on: { click: () => openSnapshotsPanel() },
+    },
+    icon('rotate', 20),
+  );
 
   const undoBtn = el(
     'button',
@@ -279,7 +384,8 @@ export async function renderEditor(
           store.flushHistoryCommit();
           openPreviewModal({
             project: store.project,
-            onPrint: () => printComic(store.project),
+            highContrast: ctx.getSettings().highContrast,
+            onPrint: () => printComic(store.project, { highContrast: ctx.getSettings().highContrast }),
           });
         },
       },
@@ -344,9 +450,11 @@ export async function renderEditor(
         titleEl,
       ]),
       saveChip,
+      focusBtn,
     ]),
     el('div', { class: 'topbar-actions' }, [
       el('div', { class: 'topbar-group', role: 'group', 'aria-label': '되돌리기와 다시 실행' }, [undoBtn, redoBtn]),
+      el('div', { class: 'topbar-group topbar-group--records', role: 'group', 'aria-label': '기록과 복원' }, [historyBtn, snapshotsBtn]),
       el('div', { class: 'topbar-group topbar-group--exports' }, [previewBtn, pngBtn, printBtn, jsonBtn]),
     ]),
   );
@@ -358,6 +466,7 @@ export async function renderEditor(
   let renderedBackgroundKey: string | null = null;
   let rafId: number | null = null;
   let pngBusy = false;
+  let copiedElements: ComicElement[] = [];
 
   const getPanel = (panelId: string): Panel | null =>
     store.project.panels.find((panel) => panel.id === panelId) ?? null;
@@ -388,9 +497,11 @@ export async function renderEditor(
     const svg = renderComicSvg(store.project, {
       mode: 'edit',
       selectedId: store.selectedId,
+      selectedIds: store.selectedIds,
       activePanelId: store.activePanelId,
       guides: snapGuides,
       idPrefix: 'editor',
+      highContrast: ctx.getSettings().highContrast,
     }) as SVGSVGElement;
     clearNode(dom.canvasStage);
     dom.canvasStage.appendChild(svg);
@@ -441,14 +552,18 @@ export async function renderEditor(
           }, 0);
         },
         onFocusMasthead: focusMastheadEditor,
+        onMoreAction: (action) => handleMoreAction(action),
       },
     );
   };
 
   // ── 요소 목록 ─────────────────────────────────────────────
   const renderElements = (): void => {
-    renderElementList(dom.elementsPanel, store.project, store.selectedId, {
-      onSelect: (id, panelId) => store.selectElement(id, panelId),
+    renderElementList(dom.elementsPanel, store.project, store.selectedIds, {
+      onSelect: (id, panelId, additive) => {
+        if (additive) store.toggleElementSelection(id);
+        else store.selectElement(id, panelId);
+      },
       onFocusInspector: () => inspector.focusFirst(),
     });
   };
@@ -462,9 +577,13 @@ export async function renderEditor(
       if (!id) return null;
       // Inspector가 렌더링할 때와 같은 이름 규칙을 쓴다.
       const names = buildNamesSnapshot();
-      return names.get(id) ?? null;
+      const base = names.get(id) ?? null;
+      if (!base) return null;
+      const count = store.selectedIds.length;
+      return count > 1 ? `${base} 외 ${count - 1}개` : base;
     },
     getActivePanelId: () => store.activePanelId,
+    getSelectedIds: () => [...store.selectedIds],
     onTextInput: (id, raw) => handleTextInput(id, raw),
     onPatchElement: (id, patch, opts) => handlePatchElement(id, patch, opts),
     onGeometry: (field, value) => handleGeometry(field, value),
@@ -474,6 +593,13 @@ export async function renderEditor(
     },
     onMastheadInput: (field, value) => handleMastheadInput(field, value),
     onOpenPrompts: () => openPromptCardsModal(0),
+    onPanelTruthTag: (tag) => handlePanelTruthTag(tag),
+    onAlign: (mode) => handleAlign(mode),
+    onDistribute: (axis) => handleDistribute(axis),
+    onOpenStoryboard: () => openStoryboard(),
+    onOpenTemplateChange: () => openTemplateChange(),
+    onCutCardExport: () => exportCutCard(),
+    onCutCardImport: () => importCutCard(),
   });
 
   let cachedNames: { project: ComicProject; names: Map<string, string> } | null = null;
@@ -514,7 +640,9 @@ export async function renderEditor(
     const names = buildNamesSnapshot();
     const element = store.getSelected();
     if (!element) return;
-    announce(`${names.get(element.id) ?? elementBaseLabel(element.type)} 선택됨`);
+    const base = names.get(element.id) ?? elementBaseLabel(element.type);
+    const count = store.selectedIds.length;
+    announce(count > 1 ? `${base} 외 ${count - 1}개 선택됨` : `${base} 선택됨`);
   };
 
   const storeEventHandler = (event: StoreEvent): void => {
@@ -560,21 +688,16 @@ export async function renderEditor(
     if (!ctxInfo) return;
     const { slot } = ctxInfo;
     const base = createFromTool(type, partial, slot);
-    const count = panel.elements.length;
-    const step = count % 5;
-    let x = base.x;
-    let y = base.y;
-    if (base.type === 'caption') {
-      x = clamp(base.x + step * 5, 0, 100 - base.w);
-      y = clamp(base.y + (base.position === 'top' ? step * 4 : -step * 4), 0, 100 - base.h);
-    } else {
-      x = clamp(base.x + step * 4, 0, 100 - base.w);
-      y = clamp(base.y + step * 4, 0, 100 - base.h);
-    }
-    let created: ComicElement = { ...base, x: round2(x), y: round2(y) };
-    created = autoSizeElement(created, slot, { shrink: true });
-    // 자동 크기 뒤에도 칸 안에 있도록 clamp (addElement 내부에서도 한다)
-    const result = store.addElement(created);
+    const spot = findFreePlacement(
+      panel,
+      slot,
+      { w: base.w, h: base.h },
+      { x: base.x, y: base.y },
+    );
+    let created: ComicElement = clampToPanel({ ...base, x: spot.x, y: spot.y });
+    created = autoSizeElement(created, slot, { shrink: true, balance: true, maxLines: 3 });
+    created = clampToPanel(created);
+    const result = store.addElement(created, '요소 추가');
     if (!result.ok) {
       const message =
         result.reason === 'panel-full'
@@ -586,7 +709,6 @@ export async function renderEditor(
       announce(message);
       return;
     }
-    // addElement의 apply는 change 이벤트만 내므로 선택 뒤 화면을 갱신한다.
     refreshSelectionViews();
     announce(`${elementBaseLabel(created.type)}을(를) 추가했어요.`);
     if (created.type === 'bubble' || created.type === 'caption') {
@@ -604,12 +726,13 @@ export async function renderEditor(
     const { panel } = ctxInfo;
     const currentKey = JSON.stringify(panel.background);
     if (currentKey === JSON.stringify(background)) return;
-    store.apply((p) => ({
-      ...p,
-      panels: p.panels.map((item) =>
-        item.id === panel.id ? { ...item, background } : item,
-      ),
-    }));
+    store.apply(
+      (p) => ({
+        ...p,
+        panels: p.panels.map((item) => (item.id === panel.id ? { ...item, background } : item)),
+      }),
+      { label: '칸 배경 변경' },
+    );
     renderTools();
   }
 
@@ -628,13 +751,28 @@ export async function renderEditor(
       };
     }
     const cleaned = sanitizeMultiline(raw, max);
-    store.updateCoalesced((p) =>
-      updateElementInProject(p, ctxInfo.panel.id, id, (element) => {
-        if (element.type !== 'bubble' && element.type !== 'caption') return element;
-        return autoSizeElement({ ...element, text: cleaned }, ctxInfo.slot, { shrink: false });
-      }),
+    store.updateCoalesced(
+      (p) =>
+        updateElementInProject(p, ctxInfo.panel.id, id, (element) => {
+          if (element.type !== 'bubble' && element.type !== 'caption') return element;
+          return autoSizeElement({ ...element, text: cleaned }, ctxInfo.slot, {
+            shrink: false,
+            balance: true,
+            maxLines: 3,
+          });
+        }),
+      '텍스트 입력',
     );
     return { text: cleaned, count: textCount(cleaned), max };
+  }
+
+  function patchLabel(patch: Record<string, unknown>): string {
+    if ('truthTag' in patch) return '사실·상상 표시';
+    if ('tail' in patch || 'autoTail' in patch) return '꼬리 방향';
+    if ('fontSize' in patch || 'vertical' in patch) return '글자 모양';
+    if ('position' in patch) return '자막 위치';
+    if ('flipX' in patch) return '좌우 반전';
+    return '요소 속성';
   }
 
   function handlePatchElement(
@@ -652,13 +790,24 @@ export async function renderEditor(
         const y = next.position === 'top' ? 4 : 100 - next.h - 4;
         next = { ...next, y: clamp(y, 0, 100 - next.h) };
       }
-      if (opts.autoSize) next = autoSizeElement(next, slot, { shrink: false });
+      if (opts.autoSize) {
+        next = autoSizeElement(next, slot, {
+          shrink: false,
+          balance: next.type === 'bubble',
+          maxLines: 3,
+        });
+      }
       return next;
     };
     if (opts.coalesce) {
-      store.updateCoalesced((p) => updateElementInProject(p, panel.id, id, mutate));
+      store.updateCoalesced(
+        (p) => updateElementInProject(p, panel.id, id, mutate),
+        patchLabel(patch),
+      );
     } else {
-      store.apply((p) => updateElementInProject(p, panel.id, id, mutate));
+      store.apply((p) => updateElementInProject(p, panel.id, id, mutate), {
+        label: patchLabel(patch),
+      });
     }
   }
 
@@ -668,19 +817,22 @@ export async function renderEditor(
     const ctxInfo = getElementContext(selected.id);
     if (!ctxInfo) return;
     const { panel, slot } = ctxInfo;
-    store.updateCoalesced((p) =>
-      updateElementInProject(p, panel.id, selected.id, (element) => {
-        let next: ComicElement = { ...element, [field]: value };
-        if (field === 'rot') {
-          next = { ...next, rot: value };
-        }
-        if (field === 'w') {
-          if (next.type === 'bubble' || next.type === 'caption') {
-            next = autoSizeElement(next, slot, { shrink: false });
+    store.updateCoalesced(
+      (p) =>
+        updateElementInProject(p, panel.id, selected.id, (element) => {
+          let next: ComicElement = { ...element, [field]: value };
+          if (field === 'w') {
+            if (next.type === 'bubble' || next.type === 'caption') {
+              next = autoSizeElement(next, slot, {
+                shrink: false,
+                balance: next.type === 'bubble',
+                maxLines: 3,
+              });
+            }
           }
-        }
-        return next;
-      }),
+          return next;
+        }),
+      '위치·크기 수정',
     );
     inspector.syncGeometry(store.getSelected());
   }
@@ -691,30 +843,33 @@ export async function renderEditor(
     const ctxInfo = getElementContext(selected.id);
     if (!ctxInfo) return;
     const { panel, slot } = ctxInfo;
+    const ids = store.selectedIds.length ? [...store.selectedIds] : [selected.id];
     const total = store.project.panels.reduce((sum, item) => sum + item.elements.length, 0);
-    if (panel.elements.length >= 40) {
+    if (panel.elements.length + ids.length > 40) {
       const message = '이 칸에는 요소를 40개까지 넣을 수 있어요.';
       showToast(message, 'error');
       announce(message);
       return;
     }
-    if (total >= 100) {
+    if (total + ids.length > 100) {
       const message = '한 만화에는 요소를 모두 100개까지 넣을 수 있어요.';
       showToast(message, 'error');
       announce(message);
       return;
     }
-    const result = duplicateElement(panel, selected.id, slot);
+    const result = duplicateElements(panel, ids, slot);
     if (!result) return;
+    const newIds = result.elements.map((el) => el.id);
     store.apply(
       (p) => ({
         ...p,
         panels: p.panels.map((item) => (item.id === panel.id ? result.panel : item)),
       }),
-      { select: result.element.id, panelId: panel.id },
+      { selectIds: newIds, panelId: panel.id, label: `요소 ${newIds.length}개 복제` },
     );
     refreshSelectionViews();
-    announce(`${elementBaseLabel(result.element.type)}을(를) 복제했어요.`);
+    const message = `${newIds.length}개 요소를 복제했어요.`;
+    announce(message);
   }
 
   function deleteSelected(): void {
@@ -722,17 +877,309 @@ export async function renderEditor(
     if (!selected) return;
     const ctxInfo = getElementContext(selected.id);
     if (!ctxInfo) return;
+    const { panel } = ctxInfo;
+    const ids = store.selectedIds.length ? [...store.selectedIds] : [selected.id];
+    const wanted = new Set(ids);
+    store.apply(
+      (p) => ({
+        ...p,
+        panels: p.panels.map((item) => {
+          if (item.id !== panel.id) return item;
+          const remaining = item.elements.filter((el) => !wanted.has(el.id));
+          return { ...item, elements: remaining.map((el, index) => ({ ...el, z: index })) };
+        }),
+      }),
+      { select: null, panelId: panel.id, label: `요소 ${ids.length}개 삭제` },
+    );
+    refreshSelectionViews();
+    announce(
+      ids.length > 1
+        ? `${ids.length}개 요소를 삭제했어요. 되돌리려면 Ctrl+Z를 누르세요.`
+        : `${elementBaseLabel(selected.type)}을(를) 삭제했어요. 되돌리려면 Ctrl+Z를 누르세요.`,
+    );
+  }
+
+  function copySelected(): void {
+    const elements = store.getSelectedElements();
+    if (!elements.length) {
+      showToast('복사할 요소를 먼저 선택해 주세요.', 'info');
+      return;
+    }
+    copiedElements = elements.map((item) => JSON.parse(JSON.stringify(item)) as ComicElement);
+    showToast(`${copiedElements.length}개 요소를 복사했어요. 다른 칸을 골라 붙여넣을 수 있어요.`, 'success');
+    announce(`${copiedElements.length}개 요소를 복사했어요.`);
+  }
+
+  function pasteCopied(): void {
+    if (!copiedElements.length) {
+      showToast('복사한 요소가 없어요. 요소를 고른 뒤 Ctrl/⌘+C로 복사해 주세요.', 'info');
+      return;
+    }
+    const ctxInfo = getSlotForPanel(store.activePanelId) ?? getSlotForPanel(store.project.panels[0]?.id ?? '');
+    if (!ctxInfo) return;
+    const { panel, slot } = ctxInfo;
+    const total = store.project.panels.reduce((sum, item) => sum + item.elements.length, 0);
+    if (panel.elements.length + copiedElements.length > 40) {
+      const message = '이 칸에는 요소를 40개까지 넣을 수 있어요. 붙여넣을 요소 수를 줄여 주세요.';
+      showToast(message, 'error');
+      announce(message);
+      return;
+    }
+    if (total + copiedElements.length > 100) {
+      const message = '한 만화에는 요소를 모두 100개까지 넣을 수 있어요.';
+      showToast(message, 'error');
+      announce(message);
+      return;
+    }
+    const nextPanel = pasteElements(panel, copiedElements, slot);
+    if (!nextPanel) return;
+    const newIds = nextPanel.elements.slice(-copiedElements.length).map((el) => el.id);
+    const targetIndex = panelIndexOf(store.project, panel.id);
+    store.apply(
+      (p) => ({
+        ...p,
+        panels: p.panels.map((item) => (item.id === panel.id ? nextPanel : item)),
+      }),
+      {
+        selectIds: newIds,
+        panelId: panel.id,
+        label: `요소 ${newIds.length}개 붙여넣기`,
+      },
+    );
+    refreshSelectionViews();
+    const message = `${newIds.length}개 요소를 ${targetIndex + 1}번째 칸에 붙여넣었어요.`;
+    showToast(message, 'success');
+    announce(message);
+  }
+
+  function handleAlign(mode: AlignMode): void {
+    const panel = getPanel(store.activePanelId);
+    const ids = [...store.selectedIds];
+    if (!panel || ids.length < 2) return;
+    const changed = store.apply(
+      (p) => {
+        let didChange = false;
+        const panels = p.panels.map((item) => {
+          if (item.id !== panel.id) return item;
+          const nextElements = alignElements(item.elements, ids, mode);
+          if (nextElements === item.elements) return item;
+          didChange = true;
+          return { ...item, elements: nextElements };
+        });
+        return didChange ? { ...p, panels } : p;
+      },
+      { label: '요소 정렬' },
+    );
+    if (changed) {
+      const message = '선택한 요소를 정렬했어요.';
+      announce(message);
+    }
+  }
+
+  function handleDistribute(axis: 'x' | 'y'): void {
+    const panel = getPanel(store.activePanelId);
+    const ids = [...store.selectedIds];
+    if (!panel) return;
+    if (ids.length < 3) {
+      showToast('균등 배분은 요소 3개 이상을 골랐을 때 할 수 있어요.', 'info');
+      return;
+    }
+    const changed = store.apply(
+      (p) => {
+        let didChange = false;
+        const panels = p.panels.map((item) => {
+          if (item.id !== panel.id) return item;
+          const nextElements = distributeElements(item.elements, ids, axis);
+          if (nextElements === item.elements) return item;
+          didChange = true;
+          return { ...item, elements: nextElements };
+        });
+        return didChange ? { ...p, panels } : p;
+      },
+      { label: axis === 'x' ? '가로 균등 배분' : '세로 균등 배분' },
+    );
+    if (changed) {
+      const message = axis === 'x' ? '요소를 가로로 균등 배분했어요.' : '요소를 세로로 균등 배분했어요.';
+      announce(message);
+    }
+  }
+
+  function handlePanelTruthTag(tag: TruthTag | null): void {
+    const panelId = store.activePanelId;
+    if (!getPanel(panelId)) return;
     store.apply(
       (p) => ({
         ...p,
         panels: p.panels.map((panel) =>
-          panel.id === ctxInfo.panel.id ? removePanelElement(panel, selected.id) : panel,
+          panel.id === panelId ? { ...panel, truthTag: tag ?? undefined } : panel,
         ),
       }),
-      { select: null, panelId: ctxInfo.panel.id },
+      { label: '칸 사실·상상 표시' },
     );
-    refreshSelectionViews();
-    announce(`${elementBaseLabel(selected.type)}을(를) 삭제했어요. 되돌리려면 Ctrl+Z를 누르세요.`);
+  }
+
+  function openTemplateChange(): void {
+    openTemplateChangeModal(store.project, ({ project: next, message }) => {
+      const keepPanelId = next.panels.some((panel) => panel.id === store.activePanelId)
+        ? store.activePanelId
+        : next.panels[0]?.id;
+      const changed = store.apply(() => next, {
+        select: null,
+        panelId: keepPanelId,
+        label: `템플릿 변경 (${getTemplate(next.templateId).label})`,
+      });
+      if (!changed) return;
+      refreshAll();
+      showToast(message, 'success');
+      announce(message);
+    });
+  }
+
+  function openStoryboard(): void {
+    openStoryboardModal(store.project, ({ panels }) => {
+      const changed = store.apply(
+        (p) => ({
+          ...p,
+          panels: p.panels.map((panel, index) => {
+            const value = panels[index];
+            const nextPanel: Panel = { ...panel };
+            const hasValue = value && (value.who || value.where || value.what || value.why);
+            if (hasValue) nextPanel.storyboard = value;
+            else delete nextPanel.storyboard;
+            return nextPanel;
+          }),
+        }),
+        { label: '스토리보드 메모' },
+      );
+      if (changed) {
+        showToast('스토리보드 메모를 저장했어요.', 'success');
+        announce('스토리보드 메모를 저장했어요.');
+      }
+    });
+  }
+
+  function restoreSnapshotProject(next: ComicProject): void {
+    const current = store.project;
+    const restored: ComicProject = { ...next, id: current.id, createdAt: current.createdAt };
+    const keepPanelId = restored.panels.some((panel) => panel.id === store.activePanelId)
+      ? store.activePanelId
+      : restored.panels[0]?.id;
+    const changed = store.apply(() => restored, {
+      select: null,
+      panelId: keepPanelId,
+      label: '복원 지점 복원',
+    });
+    if (changed) {
+      refreshAll();
+      announce('복원 지점으로 되돌렸어요.');
+    }
+  }
+
+  function openSnapshotsPanel(): void {
+    openSnapshotsModal({
+      project: store.project,
+      onSaveNow: async () => {
+        await recordProjectSnapshot(store.project, { force: true });
+      },
+      onRestore: (snapshotProject) => restoreSnapshotProject(snapshotProject),
+    });
+  }
+
+  function exportCutCard(): void {
+    const ctxInfo = getSlotForPanel(store.activePanelId);
+    if (!ctxInfo) return;
+    try {
+      const text = serializeCutCard(store.project, ctxInfo.panelIndex);
+      const filename = `comic-newsroom-cut_${compactDateLabel(store.project.masthead.dateLabel)}_${ctxInfo.panelIndex + 1}컷.json`;
+      downloadTextFile(filename, text, 'application/json');
+      showToast(`이 칸을 컷 카드로 저장했어요: ${filename}`, 'success');
+      announce(`${ctxInfo.panelIndex + 1}번째 칸을 컷 카드로 내보냈어요.`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '컷 카드를 내보내지 못했어요.', 'error');
+    }
+  }
+
+  function importCutCard(): void {
+    cutCardFileInput.value = '';
+    cutCardFileInput.click();
+  }
+
+  async function handleCutCardFile(file: File): Promise<void> {
+    if (file.size > MAX_CUT_CARD_BYTES) {
+      await openMessageDialog({
+        title: '컷 카드를 가져오지 못했어요',
+        message: '컷 카드는 500KB(500,000바이트) 이하여야 해요.',
+      });
+      return;
+    }
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      await openMessageDialog({ title: '컷 카드를 가져오지 못했어요', message: '파일을 읽지 못했어요.' });
+      return;
+    }
+    const parsed = parseCutCardImport(text);
+    if (!parsed.ok) {
+      await openMessageDialog({ title: '컷 카드를 가져오지 못했어요', message: parsed.error });
+      return;
+    }
+    const target = getPanel(store.activePanelId) ?? store.project.panels[0];
+    if (!target) return;
+    const targetIndex = panelIndexOf(store.project, target.id);
+    if (target.elements.length) {
+      const ok = await openConfirm({
+        title: '이 칸을 컷 카드로 바꿀까요?',
+        message: `“${parsed.cut.sourceTitle || '친구 작품'}”의 ${parsed.cut.panelIndex + 1}번째 컷(요소 ${parsed.cut.panel.elements.length}개)으로 ${targetIndex + 1}번째 칸을 바꿔요. 지금 칸의 요소는 사라지지만 Ctrl/⌘+Z로 되돌릴 수 있어요.`,
+        confirmLabel: '컷 카드 넣기',
+        cancelLabel: '취소',
+        danger: false,
+      });
+      if (!ok) return;
+    }
+    try {
+      const merged = mergeCutIntoProject(store.project, target.id, parsed.cut.panel);
+      const changed = store.apply(() => merged, {
+        select: null,
+        panelId: target.id,
+        label: '컷 카드 합치기',
+      });
+      if (!changed) return;
+      refreshAll();
+      const message = `컷 카드를 ${targetIndex + 1}번째 칸에 넣었어요.`;
+      showToast(message, 'success');
+      announce(message);
+    } catch (error) {
+      await openMessageDialog({
+        title: '컷 카드를 넣지 못했어요',
+        message: error instanceof Error ? error.message : '잘못된 컷 카드예요.',
+      });
+    }
+  }
+
+  function handleMoreAction(action: MoreAction): void {
+    switch (action) {
+      case 'template':
+        openTemplateChange();
+        break;
+      case 'storyboard':
+        openStoryboard();
+        break;
+      case 'transcript':
+        openTranscriptModal(store.project);
+        break;
+      case 'history':
+        openHistoryModal(store);
+        break;
+      case 'snapshots':
+        openSnapshotsPanel();
+        break;
+      case 'exhibition':
+        void openExhibitionModal(store.project.id);
+        break;
+      default:
+        break;
+    }
   }
 
   function handleInspectorAction(action: InspectorAction): void {
@@ -746,6 +1193,14 @@ export async function renderEditor(
       duplicateSelected();
       return;
     }
+    if (action === 'copy') {
+      copySelected();
+      return;
+    }
+    if (action === 'paste') {
+      pasteCopied();
+      return;
+    }
     const ctxInfo = getElementContext(selected.id);
     if (!ctxInfo) return;
     const { panel } = ctxInfo;
@@ -755,13 +1210,26 @@ export async function renderEditor(
       return;
     }
     const dir = action === 'front' ? 'front' : 'back';
-    store.apply((p) => ({
-      ...p,
-      panels: p.panels.map((item) =>
-        item.id === panel.id ? reorderZ(item, selected.id, dir) : item,
-      ),
-    }));
-    announce(action === 'front' ? '요소를 맨 앞으로 가져왔어요.' : '요소를 맨 뒤로 보냈어요.');
+    const ids = store.selectedIds.length ? [...store.selectedIds] : [selected.id];
+    store.apply(
+      (p) => ({
+        ...p,
+        panels: p.panels.map((item) => {
+          if (item.id !== panel.id) return item;
+          let next = item;
+          for (const id of ids) next = reorderZ(next, id, dir);
+          return next;
+        }),
+      }),
+      { label: '순서 변경' },
+    );
+    announce(
+      ids.length > 1
+        ? `${ids.length}개 요소를 ${action === 'front' ? '맨 앞' : '맨 뒤'}으로 옮겼어요.`
+        : action === 'front'
+          ? '요소를 맨 앞으로 가져왔어요.'
+          : '요소를 맨 뒤로 보냈어요.',
+    );
   }
 
   function handleMastheadInput(field: MastheadField, raw: string): MastheadInputResult {
@@ -804,11 +1272,14 @@ export async function renderEditor(
           ? project.subtitle ?? ''
           : project.masthead[field];
     if (currentValue !== cleaned) {
-      store.updateCoalesced((p) => {
-        if (field === 'title') return { ...p, title: cleaned };
-        if (field === 'subtitle') return { ...p, subtitle: cleaned || undefined };
-        return { ...p, masthead: { ...p.masthead, [field]: cleaned } };
-      });
+      store.updateCoalesced(
+        (p) => {
+          if (field === 'title') return { ...p, title: cleaned };
+          if (field === 'subtitle') return { ...p, subtitle: cleaned || undefined };
+          return { ...p, masthead: { ...p.masthead, [field]: cleaned } };
+        },
+        '머리말 수정',
+      );
     }
     return { ok: true, value: cleaned, max };
   }
@@ -851,7 +1322,7 @@ export async function renderEditor(
   }
 
   function handlePrint(): void {
-    printComic(store.project);
+    printComic(store.project, { highContrast: ctx.getSettings().highContrast });
   }
 
   function handleJsonExport(): void {
@@ -865,16 +1336,18 @@ export async function renderEditor(
   const detachPointer = attachCanvasPointer(dom.canvasStage, {
     getProject: () => store.project,
     getSelectedId: () => store.selectedId,
+    getSelectedIds: () => [...store.selectedIds],
     getSvg: () => dom.canvasStage.querySelector<SVGSVGElement>('svg.comic-svg--edit'),
     selectElement: (id, panelId) => {
-      if (store.selectedId === id && (!panelId || store.activePanelId === panelId)) return;
+      if (store.selectedId === id && store.selectedIds.length <= 1 && (!panelId || store.activePanelId === panelId)) return;
       store.selectElement(id, panelId);
     },
+    toggleElementSelection: (id) => store.toggleElementSelection(id),
     selectPanel: (panelId) => {
       if (!store.selectedId && store.activePanelId === panelId) return;
       store.selectPanel(panelId);
     },
-    beginTransaction: () => store.beginTransaction(),
+    beginTransaction: (label) => store.beginTransaction(label ?? '편집'),
     updateLive: (mutator) => store.updateLive(mutator),
     commitTransaction: () => store.commitTransaction(),
     cancelTransaction: () => store.cancelTransaction(),
@@ -895,6 +1368,16 @@ export async function renderEditor(
     },
   });
 
+  const selectPanelByOffset = (offset: number): void => {
+    const panels = store.project.panels;
+    if (!panels.length) return;
+    const current = Math.max(0, panelIndexOf(store.project, store.activePanelId));
+    const targetIndex = (current + offset + panels.length) % panels.length;
+    const target = panels[targetIndex];
+    store.selectPanel(target.id);
+    announce(`${targetIndex + 1}번째 칸으로 이동했어요.`);
+  };
+
   const detachKeyboard = attachEditorKeyboard({
     hasSelection: () => store.selectedId !== null,
     moveSelected: (dx, dy) => {
@@ -902,12 +1385,20 @@ export async function renderEditor(
       if (!selected) return;
       const ctxInfo = getElementContext(selected.id);
       if (!ctxInfo) return;
-      store.updateCoalesced((p) =>
-        updateElementInProject(p, ctxInfo.panel.id, selected.id, (element) => ({
-          ...element,
-          x: element.x + dx,
-          y: element.y + dy,
-        })),
+      const ids = store.selectedIds.length ? [...store.selectedIds] : [selected.id];
+      store.updateCoalesced(
+        (p) => {
+          let next = p;
+          for (const id of ids) {
+            next = updateElementInProject(next, ctxInfo.panel.id, id, (element) => ({
+              ...element,
+              x: element.x + dx,
+              y: element.y + dy,
+            }));
+          }
+          return next;
+        },
+        ids.length > 1 ? '선택 요소 함께 이동' : '방향키 이동',
       );
     },
     deleteSelected: () => deleteSelected(),
@@ -921,6 +1412,22 @@ export async function renderEditor(
     deselect: () => {
       if (store.selectedId) store.selectElement(null);
     },
+    selectPrevPanel: () => selectPanelByOffset(-1),
+    selectNextPanel: () => selectPanelByOffset(1),
+    bringToFront: () => {
+      if (store.selectedId) handleInspectorAction('front');
+    },
+    sendToBack: () => {
+      if (store.selectedId) handleInspectorAction('back');
+    },
+    selectAllInPanel: () => {
+      const panel = getPanel(store.activePanelId);
+      if (!panel || !panel.elements.length) return;
+      store.selectMany(panel.elements.map((element) => element.id), panel.id);
+      announce(`${panel.elements.length}개 요소를 모두 선택했어요.`);
+    },
+    copySelected: () => copySelected(),
+    pasteCopied: () => pasteCopied(),
   });
 
   const onBeforeUnload = (): void => {
@@ -932,7 +1439,9 @@ export async function renderEditor(
   window.addEventListener('beforeunload', onBeforeUnload);
   document.addEventListener('visibilitychange', onVisibilityChange);
 
-  ctx.setPrintProvider(() => prepareComicPrint(store.project));
+  ctx.setPrintProvider(() =>
+    prepareComicPrint(store.project, { highContrast: ctx.getSettings().highContrast }),
+  );
 
   // ── 첫 렌더 ───────────────────────────────────────────────
   updateSaveChip('saved');
